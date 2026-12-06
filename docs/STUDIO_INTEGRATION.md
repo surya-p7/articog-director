@@ -1,4 +1,4 @@
-# Studio integration reference (PR 22)
+# Studio integration reference (PR 22 and PR 31)
 
 The Studio repository is not connected. This reference client lives in Director
 and exercises its real HTTP API against a disposable fake-provider service. It is
@@ -33,6 +33,9 @@ creative text, and keep provider payloads and signed URLs server-side.
    returning a new immutable plan. No LLM call; incompatible timelines may fail.
 5. createProject(planId): returns the existing draft for that plan or creates one.
 6. getProject(projectId): display the timeline and blocked generation job states.
+7. getKeyframes(planId): render V2 opening/ending briefs and boundary reviews, not generated images.
+8. reviseShot(planId, patch, newOperationKey): create a separate immutable V2 child plan.
+   Keep the original plan/project, show quality not_reassessed and request review before generation.
 
 The reference client does not retry automatically. A timeout, malformed response
 or transport error does not establish that the operation failed. On a 429 or
@@ -65,8 +68,8 @@ In another terminal:
 Do not run the smoke against an existing or live service. It uses fixed synthetic
 credentials and loopback address. The CI test job starts its own disposable server
 and checks actual HTTP plan creation, idempotent replay/conflict, retrieval,
-recompile, project creation/replay and cross-tenant denials. The six Node unit
-tests use mocked fetch only. No new JS package dependency or database migration.
+recompile, project creation/replay, keyframe retrieval, targeted revision/replay,
+revision conflicts and cross-tenant denials. Nine Node unit tests use mocked fetch only. No new JS package dependency or database migration.
 
 ## Remaining integration gates
 
@@ -74,3 +77,27 @@ Grant Studio and Gateway repository access, verify session/workspace authorizati
 build the server-side wrapper and UX, verify Gateway service auth, asset ownership,
 billing and job lifecycle. Then run a controlled live prompt benchmark and approved
 staging generation. Production jobs are still blocked.
+
+
+## Revision UI handoff
+
+The reference checks top-level creative patch fields and operation keys before
+transport; nested patch validation remains Director's responsibility. Persist
+the exact authorized patch and operation key together, before submission.
+Keyframe response checks enforce a contiguous timeline and disabled generation
+and automatic frame reuse. Revision response checks verify immediate source
+and shot lineage. These remain partial schema checks, not complete validation.
+Never render user-supplied creative text as HTML or disclose internal payloads,
+and resolve image IDs only against authorized workspace assets. A child plan
+does not update its parent's project or generation jobs.
+
+## Next integration deliverables
+
+Read the actual Studio and Gateway source at pinned revisions before wiring any
+production API. Studio must implement workspace authentication, secret lookup,
+durable operation keys and server-side DTO mapping. Gateway must establish
+service and tenant identity, credits, idempotency/reconciliation, polling and
+immutable artifact authorization. Use the existing contract audit and production
+readiness documents; do not infer routes from provider documentation.
+The [offline demo](OFFLINE_VIDEO_DEMO.md) validates component wiring only.
+Real provider quality and cost still require an explicitly approved experiment.

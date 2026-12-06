@@ -80,3 +80,63 @@ test("draft project is not a generated video", async () => {
   ) });
   await assert.rejects(invalid.createProject(plan.id), { code: "invalid_response" });
 });
+
+
+const frame = position => ({
+  frame_id: "shot_001_" + position, position, source: "still_to_design", supplied_asset_id: null,
+});
+const frames = {
+  plan_id: plan.id, version: "1", generation_enabled: false, duration_seconds: 6,
+  shots: [{ shot_index: 1, scene_index: 1, start_seconds: 0, end_seconds: 6,
+    opening: frame("opening"), ending: frame("ending") }],
+  boundaries: [],
+};
+
+test("keyframe briefs must belong to the requested plan and remain read-only", async () => {
+  const client = new DirectorClient({ ...options, fetchImpl: async (url, init) => {
+    assert.equal(url, options.baseUrl + "/v1/plans/" + plan.id + "/keyframes");
+    assert.equal(init.method, "GET");
+    return Response.json(frames);
+  } });
+  assert.deepEqual(await client.getKeyframes(plan.id), frames);
+  for (const value of [
+    { ...frames, plan_id: "other" },
+    { ...frames, generation_enabled: true },
+    { ...frames, duration_seconds: 9 },
+    { ...frames, shots: [{ ...frames.shots[0], start_seconds: 1 }] },
+  ]) {
+    const invalid = new DirectorClient({ ...options, fetchImpl: async () => Response.json(value) });
+    await assert.rejects(invalid.getKeyframes(plan.id), { code: "invalid_response" });
+  }
+});
+
+test("targeted revision sends stable operation key and checks child lineage", async () => {
+  const patch = { shot_index: 1, camera: "Locked close-up" };
+  const child = { ...plan, id: "plan_child", meta: {
+    revised_from: plan.id, revised_shot_index: 1, quality: { status: "not_reassessed" },
+  } };
+  const client = new DirectorClient({ ...options, fetchImpl: async (url, init) => {
+    assert.equal(url, options.baseUrl + "/v1/plans/" + plan.id + "/revise-shot");
+    assert.equal(init.method, "POST");
+    assert.equal(init.headers["Idempotency-Key"], "revision-key");
+    assert.deepEqual(JSON.parse(init.body), patch);
+    return Response.json(child, { status: 201 });
+  } });
+  assert.deepEqual(await client.reviseShot(plan.id, patch, "revision-key"), child);
+  const invalid = new DirectorClient({ ...options, fetchImpl: async () => Response.json(
+    { ...child, meta: { ...child.meta, revised_from: "other" } }, { status: 201 },
+  ) });
+  await assert.rejects(invalid.reviseShot(plan.id, patch, "revision-key"), { code: "invalid_response" });
+});
+
+test("invalid patch and missing operation key never reach transport", () => {
+  const client = new DirectorClient({ ...options, fetchImpl: () => assert.fail("No fetch expected") });
+  for (const patch of [
+    { shot_index: 0, camera: "Wide" }, { shot_index: 1 },
+    { shot_index: 1, camera: null }, { shot_index: 1, camera: "Wide", duration_seconds: 8 },
+  ]) {
+    assert.throws(() => client.reviseShot(plan.id, patch, "revision-key"), TypeError);
+  }
+  assert.throws(() => client.reviseShot(plan.id, { shot_index: 1, camera: "Wide" }), TypeError);
+  assert.throws(() => client.getKeyframes("../private"), TypeError);
+});
