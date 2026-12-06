@@ -9,7 +9,7 @@ idea + assets ──► understand ──► plan ──► bind_assets ──�
                   (LLM→Brief)   (LLM→Treatment)  (rules)    (per-model compiler)
 ```
 
-This codebase covers **Phase A**: the stateless prompt engine, model compilers, structured-output repair loop, and HTTP API, fully testable offline. Opt-in durable Postgres plan storage is now available (see [database setup](docs/POSTGRES_STORAGE.md)); active gateway dispatch, async job workers, keyframes, and stitching follow in Phases B–E (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+Director implements the prompt engine, V2 creative planning, durable plan/project storage, keyframe briefs, targeted revisions and offline media tools. Actual provider dispatch and production media orchestration remain disabled. See [architecture](docs/ARCHITECTURE.md), [Studio reference client](docs/STUDIO_INTEGRATION.md), [offline video demo](docs/OFFLINE_VIDEO_DEMO.md), [Gateway contract audit](docs/PROVIDER_CONTRACT_AUDIT.md) and [production release gates](docs/PRODUCTION_READINESS.md).
 
 ---
 

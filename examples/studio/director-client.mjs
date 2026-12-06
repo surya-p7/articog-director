@@ -92,6 +92,45 @@ function projectShape(value) {
     && value.shots.every(s => object(s) && object(s.job) && s.job.status === "blocked");
 }
 
+function keyframeShape(value, planId) {
+  if (!object(value) || value.plan_id !== planId || value.version !== "1"
+      || value.generation_enabled !== false || !Number.isSafeInteger(value.duration_seconds)
+      || value.duration_seconds < 1 || value.duration_seconds > 120
+      || !Array.isArray(value.shots) || value.shots.length < 1 || value.shots.length > 60
+      || !Array.isArray(value.boundaries) || value.boundaries.length !== value.shots.length - 1) {
+    return false;
+  }
+  let cursor = 0;
+  for (const [i, shot] of value.shots.entries()) {
+    if (!object(shot) || shot.shot_index !== i + 1 || shot.start_seconds !== cursor
+        || !Number.isSafeInteger(shot.end_seconds) || shot.end_seconds <= cursor
+        || !Number.isSafeInteger(shot.scene_index) || shot.scene_index < 1) return false;
+    for (const position of ["opening", "ending"]) {
+      const frame = shot[position];
+      if (!object(frame) || frame.position !== position || typeof frame.frame_id !== "string"
+          || !["supplied_image", "still_to_design"].includes(frame.source)) return false;
+      if (frame.source === "supplied_image" && (typeof frame.supplied_asset_id !== "string"
+          || !ID.test(frame.supplied_asset_id))) return false;
+      if (frame.source === "still_to_design" && frame.supplied_asset_id !== null) return false;
+    }
+    cursor = shot.end_seconds;
+  }
+  return cursor === value.duration_seconds && value.boundaries.every((b, i) =>
+    object(b) && b.from_shot === i + 1 && b.to_shot === i + 2
+    && b.automatic_reuse === false && ["states_available", "state_missing"].includes(b.status));
+}
+
+const PATCH_FIELDS = new Set(["description", "camera", "lighting", "composition", "motion", "temporal_direction"]);
+
+function safePatch(patch) {
+  if (!object(patch) || !Number.isSafeInteger(patch.shot_index) || patch.shot_index < 1 || patch.shot_index > 60
+      || Object.keys(patch).some(k => k !== "shot_index" && !PATCH_FIELDS.has(k))
+      || !Object.entries(patch).some(([k, v]) => PATCH_FIELDS.has(k) && v !== null && v !== undefined)) {
+    throw new TypeError("A nonempty creative shot patch is required");
+  }
+  return patch;
+}
+
 export class DirectorClient {
   #origin;
   #key;
@@ -162,6 +201,21 @@ export class DirectorClient {
     return this.#request("POST", "/v1/plans/" + safeId(id) + "/recompile", {
       body: { target_model: targetModel }, idempotencyKey: safeKey(idempotencyKey),
       status: 201, validate: planShape,
+    });
+  }
+
+  getKeyframes(id) {
+    return this.#request("GET", "/v1/plans/" + safeId(id) + "/keyframes", {
+      validate: v => keyframeShape(v, id),
+    });
+  }
+
+  reviseShot(id, patch, idempotencyKey) {
+    return this.#request("POST", "/v1/plans/" + safeId(id) + "/revise-shot", {
+      body: safePatch(patch), idempotencyKey: safeKey(idempotencyKey), status: 201,
+      validate: v => planShape(v) && v.id !== id && object(v.meta)
+        && v.meta.revised_from === id && v.meta.revised_shot_index === patch.shot_index
+        && v.meta.quality?.status === "not_reassessed",
     });
   }
 
