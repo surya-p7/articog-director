@@ -1,0 +1,58 @@
+{
+  "as_of": "2026-12-06",
+  "evidence_type": "official_documentation_search_extracts",
+  "sources": [
+    "https://docs.byteplus.com/en/docs/modelark/model-list",
+    "https://docs.byteplus.com/en/docs/modelark/model-release-announcement",
+    "https://docs.byteplus.com/en/docs/modelark/create-video-generation-task-api",
+    "https://docs.byteplus.com/en/docs/modelark/seedance-2-5"
+  ],
+  "models": [
+    {
+      "provider_model": "dreamina-seedance-2-5-260628",
+      "max_duration": 30,
+      "resolutions": [
+        "480p",
+        "720p",
+        "1080p",
+        "4k"
+      ],
+      "max_reference_images": 30,
+      "modes": [
+        "text_to_video",
+        "image_to_video",
+        "first_last_frame",
+        "reference_to_video"
+      ],
+      "additional_features": [
+        "video_editing",
+        "video_extension",
+        "video_reference",
+        "audio_reference"
+      ]
+    },
+    {
+      "provider_model": "dreamina-seedance-2-0-260128",
+      "max_duration": 15,
+      "resolutions": [
+        "480p",
+        "720p",
+        "1080p",
+        "4k"
+      ],
+      "max_reference_images": 9,
+      "modes": [
+        "text_to_video",
+        "image_to_video",
+        "first_last_frame",
+        "reference_to_video"
+      ],
+      "additional_features": [
+        "video_editing",
+        "video_extension",
+        "video_reference"
+      ]
+    }
+  ],
+  "limitations": "Official search extracts were accessible but full-page retrieval failed. Limits may be mode-dependent. No minimum duration, aspect ratios, prompt limits, frame/reference combinations or Gateway availability are asserted. Documentation is not a live test."
+}
