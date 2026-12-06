@@ -53,3 +53,5 @@ PR 23 implements a [local silent preview assembler](LOCAL_PREVIEW.md) for truste
 PR 24 adds [read-only V2 keyframe briefs](KEYFRAMES.md); actual image generation, frame conditioning and visual continuity validation remain pending.
 
 PR 25 adds [immutable targeted shot revisions](SHOT_REVISIONS.md); generated clip reuse and real regeneration remain pending.
+
+PR 26 adds optional [audiovisual local preview assembly](LOCAL_PREVIEW.md) with normalized shot audio and inserted silence. Production audio mixing, artifact retrieval and delivery remain pending.
