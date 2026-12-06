@@ -47,3 +47,5 @@ planning shots, choosing how assets are used, and writing prompts each model und
 | C | Durable workflow (Temporal / Inngest / ARQ+Redis): plan → keyframes → shot jobs → poll → retries → resume |
 | D | Keyframe stage (Nano Banana/GPT Image first frames for continuity), per-shot regenerate, stitching (ffmpeg worker), music/VO |
 | E | Rate limiting (Redis), usage/credit pre-checks, OpenTelemetry + Sentry, prompt evals and a critic stage |
+
+PR 23 implements a [local silent preview assembler](LOCAL_PREVIEW.md) for trusted clips. Production stitching and audio composition remain pending.
