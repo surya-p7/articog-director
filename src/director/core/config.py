@@ -30,9 +30,9 @@ class Settings(BaseSettings):
     )
     llm_response_format: Literal["json_schema", "json_object", "text"] = "json_schema"
     llm_reasoning: bool | None = None
-    llm_timeout_s: float = 90.0
-    llm_max_retries: int = 2  # transport-level retries inside the provider SDK
-    llm_max_attempts: int = 3  # output-repair attempts (invalid JSON / failed validation)
+    llm_timeout_s: float = Field(default=90.0, gt=0, allow_inf_nan=False)
+    llm_max_retries: int = Field(default=2, ge=0, le=10)  # transport-level retries inside the provider SDK
+    llm_max_attempts: int = Field(default=3, ge=1, le=10)  # output-repair attempts (invalid JSON / failed validation)
     anthropic_api_key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("DIRECTOR_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY")
     )
@@ -45,9 +45,9 @@ class Settings(BaseSettings):
 
     # Prompt engine
     prompt_version: str = "v1"
-    default_duration_seconds: int = 15
-    max_duration_seconds: int = 120
-    max_shots: int = 12
+    default_duration_seconds: int = Field(default=15, ge=2, le=120)
+    max_duration_seconds: int = Field(default=120, ge=4, le=120)
+    max_shots: int = Field(default=12, ge=1, le=60)
 
     storage_backend: Literal["memory"] = "memory"
 
@@ -74,6 +74,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _production_guards(self) -> Settings:
+        if self.default_duration_seconds > self.max_duration_seconds:
+            raise ValueError("default duration must not exceed maximum duration")
         _ = self.api_key_map  # validates the format
         if self.env in ("staging", "production"):
             if not self.api_key_map:

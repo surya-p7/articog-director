@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any, Literal
 
-from director.core.errors import LLMError, LLMOutputInvalid
+from director.core.errors import LLMError, LLMOutputRetryable, LLMRefusal
 from director.llm.base import LLMRequest
 
 
@@ -19,9 +19,9 @@ def _parse_json_object(raw: str) -> dict[str, Any]:
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError as exc:
-        raise LLMOutputInvalid("LLM returned invalid JSON.", details=raw[:300]) from exc
+        raise LLMOutputRetryable("LLM returned invalid JSON.") from exc
     if not isinstance(parsed, dict):
-        raise LLMOutputInvalid("LLM returned JSON that is not an object.", details=raw[:300])
+        raise LLMOutputRetryable("LLM returned JSON that is not an object.")
     return parsed
 
 
@@ -93,16 +93,18 @@ class OpenAIClient:
         try:
             response = await self._client.chat.completions.create(**create_kwargs)
         except openai.OpenAIError as exc:
-            raise LLMError(f"{self.provider} request failed: {exc}") from exc
+            raise LLMError(f"{self.provider} request failed.") from exc
 
+        if not response.choices:
+            raise LLMOutputRetryable("LLM returned no choices.")
         choice = response.choices[0]
         refusal = getattr(choice.message, "refusal", None)
-        if refusal:
-            raise LLMOutputInvalid(f"{self.provider} refused request.", details=str(refusal)[:300])
+        if refusal or getattr(choice, "finish_reason", None) == "content_filter":
+            raise LLMRefusal(f"{self.provider} refused request.")
         content = choice.message.content or ""
-        if not content.strip() and getattr(choice, "finish_reason", None) == "length":
-            raise LLMOutputInvalid(
-                f"{self.provider} output was truncated before producing JSON (max_tokens={request.max_tokens})."
+        if getattr(choice, "finish_reason", None) == "length":
+            raise LLMOutputRetryable(
+                f"{self.provider} output was truncated (max_tokens={request.max_tokens})."
             )
         return _parse_json_object(content)
 

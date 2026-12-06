@@ -11,9 +11,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
-from director.core.errors import LLMOutputInvalid
+from director.core.errors import LLMOutputInvalid, LLMOutputRetryable
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -42,6 +42,11 @@ class LLMClient(Protocol):
 
 
 def _summarize(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        # Do not include input values, arbitrary field names or custom validator messages.
+        return "Schema validation failed: " + ", ".join(
+            str(error["type"]) for error in exc.errors(include_input=False)[:20]
+        )
     text = str(exc)
     return text if len(text) <= 1500 else text[:1500] + "..."
 
@@ -58,6 +63,8 @@ async def generate_structured(
     `post` may normalise the object (return it) or raise ValueError to trigger a repair
     attempt: the error text is fed back to the model.
     """
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be positive")
     last_error: str | None = None
     for attempt in range(1, max_attempts + 1):
         current = request
@@ -69,7 +76,15 @@ async def generate_structured(
                     "Return the complete corrected JSON object."
                 ),
             )
-        raw = await client.complete_json(current)
+        try:
+            raw = await client.complete_json(current)
+        except LLMOutputRetryable:
+            last_error = "Provider returned malformed or incomplete JSON. Return a complete JSON object."
+            logger.warning(
+                "llm output rejected",
+                extra={"fields": {"stage": request.stage, "attempt": attempt}},
+            )
+            continue
         try:
             obj = request.schema.model_validate(raw)
             if post is not None:
@@ -79,9 +94,9 @@ async def generate_structured(
             last_error = _summarize(exc)
             logger.warning(
                 "llm output rejected",
-                extra={"fields": {"stage": request.stage, "attempt": attempt, "error": last_error[:300]}},
+                extra={"fields": {"stage": request.stage, "attempt": attempt}},
             )
     raise LLMOutputInvalid(
         f"The model could not produce a valid '{request.stage}' result after {max_attempts} attempts.",
-        details=last_error,
+        details={"stage": request.stage, "attempts": max_attempts},
     )

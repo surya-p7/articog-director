@@ -44,6 +44,14 @@ class LLMOutputInvalid(LLMError):
     code = "llm_output_invalid"
 
 
+class LLMOutputRetryable(LLMOutputInvalid):
+    """Malformed or incomplete output that can be repaired within the call budget."""
+
+
+class LLMRefusal(LLMOutputInvalid):
+    """Provider refusal; never retry as a schema repair."""
+
+
 class StageFailed(DomainError):
     status_code = 500
     code = "stage_failed"

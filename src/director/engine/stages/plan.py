@@ -3,6 +3,7 @@ from __future__ import annotations
 from math import ceil
 
 from director.core.config import Settings
+from director.core.errors import PlanInvalid
 from director.domain.models import Scene, Shot, Treatment, TreatmentDraft
 from director.engine.context import PipelineContext
 from director.engine.durations import fit_durations
@@ -25,7 +26,9 @@ class PlanStage:
         total = params.duration_seconds
         lo, hi = spec.min_duration, spec.max_duration
         min_shots = max(1, ceil(total / hi))
-        max_shots = max(min_shots, min(self._settings.max_shots, total // lo))
+        max_shots = min(self._settings.max_shots, total // lo)
+        if min_shots > max_shots:
+            raise PlanInvalid("Requested runtime cannot fit the configured shot limits.")
 
         variables = {
             "brief_json": ctx.brief.model_dump_json(indent=2),
@@ -53,13 +56,15 @@ class PlanStage:
 
         def check(draft: TreatmentDraft) -> TreatmentDraft:
             shots = [s for scene in draft.scenes for s in scene.shots]
+            if not min_shots <= len(shots) <= max_shots:
+                raise ValueError(f"Use between {min_shots} and {max_shots} shots.")
             fitted = fit_durations([s.duration_seconds for s in shots], total, lo, hi)
             for shot, seconds in zip(shots, fitted, strict=True):
                 shot.duration_seconds = seconds
             known = {a.id for a in req.assets}
             unknown = {i for s in shots for i in s.asset_ids} - known
             if unknown:
-                raise ValueError(f"unknown asset ids {sorted(unknown)}; valid ids are {sorted(known)}")
+                raise ValueError("Unknown asset ids; use only the asset ids supplied in the request.")
             return draft
 
         draft = await generate_structured(
