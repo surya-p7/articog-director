@@ -70,3 +70,34 @@ comes from the dataset after checking its SHA-256 against the report. Randomized
 is reproducible from the seed; prompt style may still reveal the arm, so this is not
 guaranteed blinding. The export rejects fake runs and does not make calls.
 Prompt preference is not generated-video preference.
+
+
+## Score completed matched experiments (PR 20)
+
+After the reviewer fills every review decision (preferred candidate ID or tie, plus
+a short reason), retain the original candidate order and text. Keep the answer key
+private until adjudication is complete. Score offline:
+
+    python -m director.evaluation.score evaluation/results/live.json --review evaluation/results/review.json --key evaluation/results/review-key.json --output evaluation/results/prompt-scores.json
+
+Use the same dataset and seed as the export (defaults are baseline.jsonl and 2026).
+The scorer reconstructs the matched manifest from report rows, rebuilds the exact
+review tasks and answer key, checks original request context, and rejects missing,
+duplicate or modified tasks. It reports wins, ties, category counts, matched coverage
+and a descriptive Wilson interval on decisive V2 preferences. This is a single
+adjudication per case; multiple reviewer agreement is not measured.
+
+For manually adjudicated video outcomes, write {"outcomes":[...]} with the existing
+VideoOutcome fields. Include all four arms for every manifest case, all attempts
+(including rejected attempts), consecutive numbering and stop after first acceptance.
+Then run:
+
+    python -m director.evaluation.score evaluation/results/live.json --outcomes evaluation/results/video-outcomes.json --output evaluation/results/video-scores.json
+
+The scorer rejects unmatched or missing case/arm groups, reports paired first-attempt
+acceptance differences and includes all recorded attempt costs in cost per accepted
+case. The operator must verify actual generation settings, invoice costs, stopping
+rules and independent adjudication. These are offline analysis tools, not a live
+dispatch mechanism or an authenticity check for manually supplied reports. Report
+hashes identify the input bytes, not a trusted attestation. No real quality results
+are claimed from the synthetic regression fixtures.
