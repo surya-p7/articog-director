@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from director.core.errors import LLMError, LLMOutputInvalid
+from director.core.errors import LLMError, LLMOutputRetryable, LLMRefusal
 from director.llm.base import LLMRequest
 
 
@@ -35,11 +35,16 @@ class AnthropicClient:
                 tool_choice={"type": "tool", "name": "submit_result"},
             )
         except anthropic.APIError as exc:
-            raise LLMError(f"Anthropic request failed: {exc}") from exc
+            raise LLMError("Anthropic request failed.") from exc
+        stop_reason = getattr(response, "stop_reason", None)
+        if stop_reason == "refusal":
+            raise LLMRefusal("Anthropic refused request.")
+        if stop_reason == "max_tokens":
+            raise LLMOutputRetryable("Anthropic output was truncated.")
         for block in response.content:
-            if block.type == "tool_use":
-                return dict(block.input)
-        raise LLMOutputInvalid("Anthropic returned no structured result.")
+            if block.type == "tool_use" and block.name == "submit_result" and isinstance(block.input, dict):
+                return block.input
+        raise LLMOutputRetryable("Anthropic returned no structured result.")
 
     async def aclose(self) -> None:
         await self._client.close()

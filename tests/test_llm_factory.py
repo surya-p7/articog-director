@@ -168,3 +168,22 @@ async def test_parse_json_non_object_raises_invalid(monkeypatch):
     client = OpenAIClient(api_key="k", model="m", timeout_s=10.0, max_retries=0)
     with pytest.raises(LLMOutputInvalid, match="not an object"):
         await client.complete_json(_req())
+
+
+async def test_provider_error_details_are_sanitized(monkeypatch):
+    _install_fake_openai(monkeypatch, error_msg="private-provider-secret")
+    client = OpenAIClient(api_key="k", model="m", timeout_s=10.0, max_retries=0)
+    with pytest.raises(LLMError) as caught:
+        await client.complete_json(_req())
+    assert "private-provider-secret" not in str(caught.value)
+    assert caught.value.details is None
+
+
+async def test_nonempty_truncated_json_is_rejected(monkeypatch):
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(finish_reason="length", message=SimpleNamespace(content='{"title":"x"}'))]
+    )
+    _install_fake_openai(monkeypatch, response=response)
+    client = OpenAIClient(api_key="k", model="m", timeout_s=10.0, max_retries=0)
+    with pytest.raises(LLMOutputInvalid, match="truncated"):
+        await client.complete_json(_req())
