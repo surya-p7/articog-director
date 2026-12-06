@@ -4,7 +4,7 @@ Migrations are run by an operator, never automatically by an API worker.
 """
 from __future__ import annotations
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MIGRATION_LOCK = 914287301
 
 CREATE_SCHEMA = """
@@ -27,6 +27,22 @@ CREATE TABLE director.plans (
 CREATE INDEX director_plans_tenant_created_idx
     ON director.plans (tenant_id, created_at DESC);
 INSERT INTO director.schema_version (singleton, version) VALUES (true, 1);
+"""
+
+MIGRATION_2 = """
+CREATE TABLE director.idempotency (
+    tenant_id text NOT NULL,
+    key_hash text NOT NULL CHECK (length(key_hash) = 64),
+    fingerprint text NOT NULL CHECK (length(fingerprint) = 64),
+    status text NOT NULL CHECK (status IN ('pending', 'completed', 'failed')),
+    plan_id text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, key_hash),
+    FOREIGN KEY (tenant_id, plan_id) REFERENCES director.plans (tenant_id, plan_id),
+    CHECK ((status = 'completed') = (plan_id IS NOT NULL))
+);
+UPDATE director.schema_version SET version = 2 WHERE singleton = true;
 """
 
 VERSION_QUERY = "SELECT version FROM director.schema_version WHERE singleton = true"

@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from director.core.errors import PlanConflict, StorageUnavailable
 from director.domain.models import PromptPlan
+from director.repositories.idempotency import Reservation
 from director.repositories.postgres_schema import SCHEMA_VERSION, VERSION_QUERY
 
 INSERT_PLAN = """
@@ -17,6 +18,25 @@ ON CONFLICT (tenant_id, plan_id) DO NOTHING
 RETURNING plan_id
 """
 GET_PLAN = "SELECT payload::text FROM director.plans WHERE tenant_id = $1 AND plan_id = $2"
+RESERVE = """
+INSERT INTO director.idempotency (tenant_id, key_hash, fingerprint, status)
+VALUES ($1, $2, $3, 'pending')
+ON CONFLICT (tenant_id, key_hash) DO NOTHING
+RETURNING key_hash
+"""
+GET_RESERVATION = """
+SELECT fingerprint, status, plan_id FROM director.idempotency
+WHERE tenant_id = $1 AND key_hash = $2
+"""
+COMPLETE = """
+UPDATE director.idempotency SET status = 'completed', plan_id = $4, updated_at = now()
+WHERE tenant_id = $1 AND key_hash = $2 AND fingerprint = $3 AND status = 'pending'
+RETURNING key_hash
+"""
+FAIL = """
+UPDATE director.idempotency SET status = 'failed', updated_at = now()
+WHERE tenant_id = $1 AND key_hash = $2 AND fingerprint = $3 AND status = 'pending'
+"""
 READINESS_QUERY = "SELECT plan_id FROM director.plans WHERE tenant_id = $1 AND plan_id = $2 LIMIT 1"
 
 
@@ -62,6 +82,7 @@ class PostgresPlanRepository:
                 if await conn.fetchval(VERSION_QUERY) != SCHEMA_VERSION:
                     return False
                 await conn.fetchval(READINESS_QUERY, "", "")
+                await conn.fetchrow(GET_RESERVATION, "", "")
                 return True
         except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
             return False
@@ -100,3 +121,54 @@ class PostgresPlanRepository:
             return plan
         except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError, ValidationError):
             raise StorageUnavailable("Could not retrieve the plan.") from None
+
+    async def reserve(self, tenant_id: str, key: str, fingerprint: str) -> PromptPlan | None:
+        import asyncpg
+
+        pool = self._require_pool()
+        try:
+            async with pool.acquire(timeout=self._timeout) as conn:
+                async with conn.transaction(isolation="read_committed"):
+                    if await conn.fetchval(RESERVE, tenant_id, key, fingerprint) is not None:
+                        return None
+                    row = await conn.fetchrow(GET_RESERVATION, tenant_id, key)
+                    if row is None:
+                        raise StorageUnavailable("Request reservation is unavailable.")
+                    plan_id = Reservation(row["fingerprint"], row["status"], row["plan_id"]).replay_id(fingerprint)
+                    payload = await conn.fetchval(GET_PLAN, tenant_id, plan_id)
+                    if payload is None:
+                        raise StorageUnavailable("Completed request result is unavailable.")
+                    plan = PromptPlan.model_validate_json(payload)
+                    if plan.id != plan_id:
+                        raise StorageUnavailable("Stored plan is inconsistent.")
+                    return plan
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError, ValidationError):
+            raise StorageUnavailable("Could not reserve or retrieve the request.") from None
+
+    async def complete(self, tenant_id: str, key: str, fingerprint: str, plan: PromptPlan) -> None:
+        import asyncpg
+
+        pool = self._require_pool()
+        try:
+            async with pool.acquire(timeout=self._timeout) as conn:
+                async with conn.transaction():
+                    inserted = await conn.fetchval(
+                        INSERT_PLAN, tenant_id, plan.id, plan.created_at, plan.model_dump_json()
+                    )
+                    if inserted is None:
+                        raise PlanConflict("A plan with this identifier already exists.")
+                    updated = await conn.fetchval(COMPLETE, tenant_id, key, fingerprint, plan.id)
+                    if updated is None:
+                        raise StorageUnavailable("Request reservation is unavailable.")
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
+            raise StorageUnavailable("Could not complete the request.") from None
+
+    async def fail(self, tenant_id: str, key: str, fingerprint: str) -> None:
+        import asyncpg
+
+        pool = self._require_pool()
+        try:
+            async with pool.acquire(timeout=self._timeout) as conn:
+                await conn.execute(FAIL, tenant_id, key, fingerprint)
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
+            raise StorageUnavailable("Could not record request failure.") from None

@@ -57,3 +57,7 @@ remove them when complete.
 Request idempotency, distributed concurrency/rate limits, job storage, service-to-service
 Gateway authentication, RLS, backup/restore drills and production deployment remain separate
 milestones. No actual production database or Gateway was accessed.
+
+## Schema version 2
+
+PR 11 adds request reservations. See [idempotency](IDEMPOTENCY.md) for migration, runtime grants, replay and failure semantics. Stop older workers before applying the migration. Existing plans are preserved.

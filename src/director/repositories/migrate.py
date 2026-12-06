@@ -8,6 +8,7 @@ from director.core.errors import StorageUnavailable
 from director.repositories.postgres_schema import (
     CREATE_SCHEMA,
     MIGRATION_1,
+    MIGRATION_2,
     MIGRATION_LOCK,
     SCHEMA_VERSION,
     VERSION_QUERY,
@@ -32,7 +33,11 @@ async def migrate(settings: Settings) -> None:
             version = await conn.fetchval(VERSION_QUERY)
             if version is None:
                 await conn.execute(MIGRATION_1)
-            elif version != SCHEMA_VERSION:
+                version = 1
+            if version == 1:
+                await conn.execute(MIGRATION_2)
+                version = 2
+            if version != SCHEMA_VERSION:
                 raise StorageUnavailable("Unsupported database schema version; migration required.")
     except (asyncpg.PostgresError, OSError, TimeoutError):
         raise StorageUnavailable("Database migration failed.") from None

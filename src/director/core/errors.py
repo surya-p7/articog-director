@@ -80,3 +80,23 @@ class StorageUnavailable(DomainError):
 class PlanConflict(DomainError):
     status_code = 409
     code = "plan_conflict"
+
+
+class InvalidIdempotencyKey(DomainError):
+    status_code = 400
+    code = "invalid_idempotency_key"
+
+
+class IdempotencyConflict(DomainError):
+    status_code = 409
+    code = "idempotency_conflict"
+
+
+class IdempotencyPending(DomainError):
+    status_code = 409
+    code = "idempotency_pending"
+
+
+class IdempotencyFailed(DomainError):
+    status_code = 409
+    code = "idempotency_failed"
