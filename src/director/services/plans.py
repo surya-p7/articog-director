@@ -7,6 +7,7 @@ import re
 from collections.abc import Awaitable, Callable
 
 from director.core.errors import DomainError, InvalidIdempotencyKey, NotFound
+from director.core.metrics import current_metrics
 from director.domain.models import IdeaRequest, PromptPlan
 from director.engine.engine import PromptEngine
 from director.repositories.admission import AdmissionLimits
@@ -47,6 +48,9 @@ class PlanService:
             except DomainError:
                 # Retain the slot on uncertain release; do not mask the plan outcome.
                 logger.warning("Could not release request admission")
+                metrics = current_metrics.get()
+                if metrics is not None:
+                    metrics.cleanup_failures.labels("admission_release").inc()
 
     async def _execute_reserved(
         self, tenant_id: str, key: str | None, operation: str, body: dict,
@@ -59,6 +63,9 @@ class PlanService:
         key_hash, fingerprint = request_identity(key, operation, body)
         existing = await self._repo.reserve(tenant_id, key_hash, fingerprint)
         if existing is not None:
+            metrics = current_metrics.get()
+            if metrics is not None:
+                metrics.replays.labels(operation).inc()
             return existing
         try:
             plan = await produce()
@@ -70,6 +77,9 @@ class PlanService:
                 await self._repo.fail(tenant_id, key_hash, fingerprint)
             except DomainError:
                 logger.warning("Could not record idempotent request failure")
+                metrics = current_metrics.get()
+                if metrics is not None:
+                    metrics.cleanup_failures.labels("idempotency_failure").inc()
             raise
         return plan
 

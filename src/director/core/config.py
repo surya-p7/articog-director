@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     env: Literal["local", "test", "staging", "production"] = "local"
     log_level: str = "INFO"
     log_json: bool = True
+    metrics_enabled: bool = False
+    metrics_token: SecretStr | None = None
     cors_origins: str = ""
 
     # Auth: "tenant:key,tenant2:key2". Empty is only allowed in local/test.
@@ -88,6 +90,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _production_guards(self) -> Settings:
+        if self.metrics_enabled and (self.metrics_token is None or len(self.metrics_token.get_secret_value()) < 16):
+            raise ValueError("Enabled metrics require DIRECTOR_METRICS_TOKEN of at least 16 characters")
         if self.default_duration_seconds > self.max_duration_seconds:
             raise ValueError("default duration must not exceed maximum duration")
         if self.asset_inspection and self.prompt_version != "v2":

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from director import __version__
@@ -12,6 +13,7 @@ from director.api.routes import health, models, plans
 from director.container import Container, build_container
 from director.core.config import Settings, get_settings
 from director.core.logging import configure_logging
+from director.core.metrics import Metrics
 
 
 def create_app(settings: Settings | None = None, *, container: Container | None = None) -> FastAPI:
@@ -37,6 +39,19 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
         openapi_url=None if production else "/openapi.json",
     )
     app.state.container = container
+    app.state.metrics = Metrics() if settings.metrics_enabled else None
+
+    if settings.metrics_enabled:
+        assert settings.metrics_token is not None
+        expected = ('Bearer ' + settings.metrics_token.get_secret_value()).encode()
+
+        @app.get('/metrics', include_in_schema=False)
+        async def scrape(request: Request) -> Response:
+            supplied = request.headers.get('authorization', '').encode()
+            if not secrets.compare_digest(supplied, expected):
+                return Response(status_code=401, headers={'WWW-Authenticate': 'Bearer'})
+            return Response(app.state.metrics.render(), media_type='text/plain; version=0.0.4; charset=utf-8',
+                            headers={'Cache-Control': 'no-store'})
 
     app.add_middleware(RequestContextMiddleware)
     if settings.cors_origin_list:
