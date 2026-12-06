@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     # Prompt engine
     prompt_version: str = "v1"
     quality_review: Literal["off", "auto", "always"] = "off"
+    asset_inspection: bool = False
     plan_timeout_s: float = Field(default=180.0, gt=0, allow_inf_nan=False)
     plan_max_llm_calls: int = Field(default=12, ge=2, le=30)
     plan_max_output_tokens: int = Field(default=48000, ge=8000, le=200000)
@@ -80,6 +81,8 @@ class Settings(BaseSettings):
     def _production_guards(self) -> Settings:
         if self.default_duration_seconds > self.max_duration_seconds:
             raise ValueError("default duration must not exceed maximum duration")
+        if self.asset_inspection and self.prompt_version != "v2":
+            raise ValueError("Asset inspection requires V2 planning")
         _ = self.api_key_map  # validates the format
         if self.env in ("staging", "production"):
             if not self.api_key_map:

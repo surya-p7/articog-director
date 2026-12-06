@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from director.domain.models import (
+    AssetObservation,
     Brief,
     CompiledPrompt,
     IdeaRequest,
@@ -25,6 +26,8 @@ class PipelineContext:
     params: ResolvedParams | None = None
     budget: CallBudget | None = None
     quality: QualityReport | None = None
+    tenant_id: str | None = None
+    asset_observations: list[AssetObservation] = field(default_factory=list)
     prompt_profile: ModelPromptProfile | None = None
     brief: Brief | None = None
     treatment: Treatment | None = None

@@ -83,3 +83,15 @@ from requested allowances and missing usage. Require explicit conservative live-
 disable SDK retries for live experiments, and reserve the output path before paid calls.
 Export randomized V1/V2 prompt-review tasks with a separate key. No paid calls performed;
 Gateway integration remains blocked on access and contract verification.
+
+## PR 9: multimodal asset intelligence foundation
+
+The opt-in inspection stage accepts image bytes only through an injected AssetResolver
+authorized by tenant and asset ID. It checks the canonical URL against the request asset,
+rejects mismatches, limits four images, 5 MiB per image and 16 million pixels, rejects
+animation, and re-encodes a bounded 1024px PNG without original metadata. No URL retrieval
+or raw image persistence is implemented. OpenAI-compatible and Anthropic adapters send
+inline image blocks; the stage shares existing LLM and deadline budgets. V2 observations
+are passed as uncertain data to later stages and retained as metadata, not verified facts.
+The actual storage resolver, consent/retention policy, production vision-model validation
+and live experiments remain prerequisites. Default off; no paid calls.

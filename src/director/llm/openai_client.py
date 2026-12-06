@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from typing import Any, Literal
 
@@ -84,9 +85,18 @@ class OpenAIClient:
             if self._response_format_mode == "json_object":
                 create_kwargs["response_format"] = {"type": "json_object"}
 
+        user_content: Any = request.user
+        if request.images:
+            user_content = [{"type": "text", "text": request.user}]
+            for image in request.images:
+                encoded = base64.b64encode(image.data).decode("ascii")
+                user_content.extend([
+                    {"type": "text", "text": f"Image asset ID: {image.asset_id}"},
+                    {"type": "image_url", "image_url": {"url": f"data:{image.media_type};base64,{encoded}"}},
+                ])
         create_kwargs["messages"] = [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": request.user},
+            {"role": "user", "content": user_content},
         ]
         if self._reasoning is not None:
             create_kwargs["extra_body"] = {"reasoning": {"enabled": self._reasoning}}

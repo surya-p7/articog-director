@@ -61,7 +61,7 @@ class PlanStage:
             assert isinstance(ctx.brief, CreativeBriefV2) and ctx.prompt_profile is not None
             schema = TreatmentDraftV2
             variables.update(
-                request_data=request_context(req),
+                request_data=request_context(req, ctx.asset_observations),
                 intelligence=planning_context(spec, ctx.prompt_profile, ctx.brief.content_type),
             )
         llm_request = LLMRequest(

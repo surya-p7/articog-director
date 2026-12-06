@@ -18,9 +18,11 @@ from director.engine.params import resolve_params
 from director.engine.pipeline import Pipeline
 from director.engine.stages.bind_assets import BindAssetsStage
 from director.engine.stages.compile import CompileStage
+from director.engine.stages.inspect_assets import InspectAssetsStage
 from director.engine.stages.plan import PlanStage
 from director.engine.stages.quality import QualityStage
 from director.engine.stages.understand import UnderstandStage
+from director.intelligence.asset_images import AssetResolver
 from director.llm.base import LLMClient
 from director.llm.budget import CallBudget
 from director.models.registry import ModelRegistry
@@ -31,11 +33,19 @@ class PromptEngine:
     """Idea (+ assets) -> PromptPlan. Stateless; persistence is the service layer's job."""
 
     def __init__(
-        self, *, llm: LLMClient, templates: PromptTemplates, registry: ModelRegistry, settings: Settings
+        self, *, llm: LLMClient, templates: PromptTemplates, registry: ModelRegistry, settings: Settings,
+        asset_resolver: AssetResolver | None = None
     ) -> None:
+        if settings.asset_inspection:
+            if asset_resolver is None or templates.version != "v2":
+                raise ValueError("V2 image inspection requires a trusted asset resolver")
+            if llm.provider == "fake" and settings.env != "test":
+                raise ValueError("Image inspection requires a vision-capable provider")
+            from PIL import Image  # noqa: F401 - verify optional dependency at startup
         self._llm, self._templates, self._registry, self._settings = llm, templates, registry, settings
         self._full = Pipeline(
             [
+                InspectAssetsStage(llm, templates, settings, asset_resolver),
                 UnderstandStage(llm, templates, settings),
                 PlanStage(llm, templates, settings),
                 BindAssetsStage(),
@@ -59,6 +69,7 @@ class PromptEngine:
                 model_profile_version=ctx.prompt_profile.version,
                 creative_playbook=ctx.brief.content_type.value,
                 quality=ctx.quality,
+                asset_observations=ctx.asset_observations,
                 llm_execution=LLMExecutionReport(
                     logical_calls=ctx.budget.calls,
                     requested_output_tokens=ctx.budget.requested_output_tokens,
@@ -67,11 +78,11 @@ class PromptEngine:
             )
         return meta
 
-    async def create_plan(self, request: IdeaRequest) -> PromptPlan:
+    async def create_plan(self, request: IdeaRequest, *, tenant_id: str | None = None) -> PromptPlan:
         spec = self._registry.get(request.target_model)
         profile = self._registry.profile_for(spec.id, "1.0.0") if self._templates.version == "v2" else None
         ctx = PipelineContext(
-            request=request, spec=spec, prompt_profile=profile,
+            request=request, spec=spec, prompt_profile=profile, tenant_id=tenant_id,
             budget=CallBudget(self._settings.plan_max_llm_calls, self._settings.plan_max_output_tokens),
         )
         deadline = asyncio.timeout(self._settings.plan_timeout_s)

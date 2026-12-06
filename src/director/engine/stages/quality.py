@@ -53,7 +53,7 @@ class QualityStage:
             system=self._templates.render("critique.system"),
             user=self._templates.render(
                 "critique.user",
-                request_data=request_context(ctx.request),
+                request_data=request_context(ctx.request, ctx.asset_observations),
                 brief=ctx.brief.model_dump(mode="json"),
                 params=ctx.params.model_dump(mode="json"),
                 capabilities=capability_context(ctx.spec),
@@ -92,7 +92,7 @@ class QualityStage:
             system=self._templates.render("repair.system"),
             user=self._templates.render(
                 "repair.user",
-                request_data=request_context(ctx.request),
+                request_data=request_context(ctx.request, ctx.asset_observations),
                 brief=ctx.brief.model_dump(mode="json"),
                 params=ctx.params.model_dump(mode="json"),
                 issues=[issue.model_dump(mode="json") for issue in review.issues],

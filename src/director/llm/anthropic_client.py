@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 from director.core.errors import LLMError, LLMOutputRetryable, LLMRefusal
@@ -25,13 +26,24 @@ class AnthropicClient:
             "description": f"Submit the final structured result for stage '{request.stage}'.",
             "input_schema": request.schema.model_json_schema(),
         }
+        user_content: Any = request.user
+        if request.images:
+            user_content = [{"type": "text", "text": request.user}]
+            for image in request.images:
+                user_content.extend([
+                    {"type": "text", "text": f"Image asset ID: {image.asset_id}"},
+                    {"type": "image", "source": {
+                        "type": "base64", "media_type": image.media_type,
+                        "data": base64.b64encode(image.data).decode("ascii"),
+                    }},
+                ])
         try:
             response = await self._client.messages.create(
                 model=self.model,
                 max_tokens=request.max_tokens,
                 temperature=request.temperature,
                 system=request.system,
-                messages=[{"role": "user", "content": request.user}],
+                messages=[{"role": "user", "content": user_content}],
                 tools=[tool],
                 tool_choice={"type": "tool", "name": "submit_result"},
             )
