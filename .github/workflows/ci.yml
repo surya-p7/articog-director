@@ -30,6 +30,21 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check src tests
       - run: pytest -q
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: node --test examples/studio/director-client.test.mjs
+      - name: Offline Studio integration smoke
+        run: |
+          set -eu
+          DIRECTOR_ENV=test DIRECTOR_LLM_PROVIDER=fake DIRECTOR_PROMPT_VERSION=v2 DIRECTOR_API_KEYS=acme:key-acme,beta:key-beta DIRECTOR_STORAGE_BACKEND=memory uvicorn director.main:app --host 127.0.0.1 --port 18001 > /tmp/director-studio-smoke.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/director-studio-smoke.log' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:18001/readyz; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:18001/readyz
+          node examples/studio/offline-smoke.mjs
 
   dependency-audit:
     runs-on: ubuntu-latest
