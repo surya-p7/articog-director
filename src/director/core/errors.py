@@ -109,3 +109,13 @@ class AdmissionRejected(DomainError):
     def __init__(self, reason: str, message: str, retry_after: int) -> None:
         super().__init__(message, details={"reason": reason})
         self.retry_after = retry_after
+
+
+class GatewayOutcomeUnknown(GatewayError):
+    """A submission may have reached Gateway; do not automatically submit again."""
+
+    code = "gateway_outcome_unknown"
+
+
+class GatewayResponseInvalid(GatewayError):
+    code = "gateway_response_invalid"

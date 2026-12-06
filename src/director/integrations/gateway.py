@@ -1,17 +1,23 @@
-"""Client for the Articog gateway (build guide, Phase 4/8): submit a compiled prompt as a job and poll it.
+"""Legacy Gateway transport scaffold, not wired to the application.
 
-NOTE: the guide's gateway authenticates users by Supabase cookie. Service-to-service calls need an
-additional server-token path on the gateway (e.g. a bearer token that also carries the user id).
+The endpoint and response conventions here originate in the build guide, not a
+verified Gateway implementation. In particular, a bearer token alone does not
+establish tenant identity, credit authorization or submission idempotency.
 """
-
 from __future__ import annotations
 
+import asyncio
+import json
+import re
 from typing import Any, Protocol
 
 import httpx
 
-from director.core.errors import GatewayError
+from director.core.errors import GatewayError, GatewayOutcomeUnknown, GatewayResponseInvalid
 from director.domain.models import CompiledPrompt
+
+_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,255}")
+MAX_RESPONSE_BYTES = 1024 * 1024
 
 
 class GatewayClient(Protocol):
@@ -19,33 +25,88 @@ class GatewayClient(Protocol):
 
     async def result(self, request_id: str) -> dict[str, Any]: ...
 
+    async def aclose(self) -> None: ...
+
+
+def _safe_segment(value: str) -> str:
+    if not isinstance(value, str) or not _SEGMENT.fullmatch(value):
+        raise GatewayError("Invalid Gateway path identifier.")
+    return value
+
 
 class HttpGatewayClient:
+    """Unwired transport for offline contract development; no automatic submission retries."""
+
     def __init__(
-        self, *, base_url: str, api_key: str, timeout_s: float = 30.0, client: httpx.AsyncClient | None = None
+        self, *, base_url: str, api_key: str, timeout_s: float = 30.0,
+        client: httpx.AsyncClient | None = None,
     ) -> None:
+        if timeout_s <= 0 or not float("-inf") < timeout_s < float("inf"):
+            raise ValueError("Gateway timeout must be positive and finite")
+        self._timeout = timeout_s
+        self._owns_client = client is None
         self._client = client or httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=timeout_s,
+            follow_redirects=False,
+            trust_env=False,
         )
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> dict[str, Any]:
+        submitting = method == "POST"
         try:
-            response = await self._client.request(method, url, **kwargs)
-        except httpx.HTTPError as exc:
-            raise GatewayError(f"Gateway unreachable: {exc}") from exc
-        if response.status_code >= 400:
-            detail = response.text[:300]
-            raise GatewayError(f"Gateway returned {response.status_code}", details=detail)
-        return response.json()
+            async with asyncio.timeout(self._timeout):
+                async with self._client.stream(method, url, follow_redirects=False, **kwargs) as response:
+                    if not 200 <= response.status_code < 300:
+                        # Do not expose upstream bodies, URLs, headers or exception text.
+                        details = {"upstream_status": response.status_code}
+                        if submitting:
+                            raise GatewayOutcomeUnknown("Gateway submission outcome is unknown.", details=details)
+                        raise GatewayError("Gateway result request failed.", details=details)
+                    # Ask for an uncompressed response, and reject compressed responses
+                    # rather than expanding an unbounded compressed body in the client.
+                    encoding = response.headers.get("content-encoding", "identity").strip().lower()
+                    if encoding != "identity":
+                        raise GatewayResponseInvalid("Unsupported Gateway response encoding.")
+                    body = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
+                            raise GatewayResponseInvalid("Gateway response exceeds the size limit.")
+                        body.extend(chunk)
+            data = json.loads(body)
+            if not isinstance(data, dict):
+                raise GatewayResponseInvalid("Gateway response must be a JSON object.")
+            return data
+        except GatewayResponseInvalid:
+            if submitting:
+                raise GatewayOutcomeUnknown("Gateway submission outcome is unknown.") from None
+            raise
+        except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
+            if submitting:
+                raise GatewayOutcomeUnknown("Gateway submission outcome is unknown.") from None
+            raise GatewayResponseInvalid("Gateway result could not be retrieved or decoded.") from None
 
     async def submit(self, prompt: CompiledPrompt) -> str:
-        data = await self._request("POST", f"/api/v1/{prompt.endpoint}", json=prompt.gateway_payload)
-        return data["request_id"]
+        endpoint = _safe_segment(prompt.endpoint)
+        data = await self._request(
+            "POST", f"/api/v1/{endpoint}", json=prompt.gateway_payload,
+            headers={"Accept-Encoding": "identity"},
+        )
+        request_id = data.get("request_id")
+        try:
+            return _safe_segment(request_id)
+        except GatewayError:
+            # A successful HTTP response without a usable ID is still ambiguous.
+            raise GatewayOutcomeUnknown("Gateway submission did not return a usable identifier.") from None
 
     async def result(self, request_id: str) -> dict[str, Any]:
-        return await self._request("GET", f"/api/v1/predictions/{request_id}/result")
+        identifier = _safe_segment(request_id)
+        return await self._request(
+            "GET", f"/api/v1/predictions/{identifier}/result",
+            headers={"Accept-Encoding": "identity"},
+        )
 
     async def aclose(self) -> None:
-        await self._client.aclose()
+        if self._owns_client:
+            await self._client.aclose()
