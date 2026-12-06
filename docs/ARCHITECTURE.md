@@ -61,3 +61,5 @@ PR 27 adds [local music and narration mixing](LOCAL_PREVIEW.md) with gains, musi
 PR 28 replaces filter-graph sidechain ducking with a bounded PCM gain envelope after PR 27's decoded audio recovery regression failed in CI. No new media integration is enabled.
 
 PR 29 adds [operator-attested local clip inventory and reuse comparison](CLIP_PROVENANCE.md). Actual authorized artifact reuse remains pending.
+
+PR 30 adds a [reproducible synthetic video workflow demo](OFFLINE_VIDEO_DEMO.md) and fixes the PR 29 async test-fixture lint error. Production dispatch is still blocked.
