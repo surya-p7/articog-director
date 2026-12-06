@@ -38,3 +38,5 @@ This prevents duplicate application executions for the same retained key, not
 exactly-once provider billing. Different keys, SDK retries, provider-side retries,
 or crashes before durable reservation acknowledgement may affect outcomes. No Gateway
 idempotency or video dispatch is introduced.
+
+PR 25 extends the same optional idempotency header and tenant-wide key namespace to POST /v1/plans/{id}/revise-shot. The fingerprint includes the source plan ID and validated shot patch. All existing replay, conflict and failure rules apply.

@@ -12,6 +12,9 @@ from director.domain.models import (
     PlanMetaV2,
     PromptPlan,
     QualityReport,
+    ShotPatch,
+    ShotV2,
+    TreatmentV2,
 )
 from director.engine.context import PipelineContext
 from director.engine.params import resolve_params
@@ -25,6 +28,7 @@ from director.engine.stages.understand import UnderstandStage
 from director.intelligence.asset_images import AssetResolver
 from director.llm.base import LLMClient
 from director.llm.budget import CallBudget
+from director.models.compilers.base import ASSET_TOKEN
 from director.models.registry import ModelRegistry
 from director.prompts.templates import PromptTemplates
 
@@ -135,7 +139,10 @@ class PromptEngine:
         await self._compile_only.run(ctx)
         meta_update = {"recompiled_from": plan.id, "timings_ms": ctx.timings_ms}
         if isinstance(plan.meta, PlanMetaV2):
-            meta_update.update(quality=QualityReport(status="not_reassessed"), llm_execution=LLMExecutionReport())
+            meta_update.update(
+                quality=QualityReport(status="not_reassessed"), llm_execution=LLMExecutionReport(),
+                revised_from=None, revised_shot_index=None,
+            )
         return PromptPlan(
             request=request,
             params=params,
@@ -144,4 +151,63 @@ class PromptEngine:
             prompts=ctx.prompts,
             warnings=warnings,
             meta=plan.meta.model_copy(update=meta_update),
+        )
+
+
+    async def revise_shot(self, plan: PromptPlan, patch: ShotPatch) -> PromptPlan:
+        """Apply explicit creative edits to one V2 shot, preserving the source plan."""
+        if (not isinstance(plan.treatment, TreatmentV2) or not isinstance(plan.meta, PlanMetaV2)
+                or not isinstance(plan.brief, CreativeBriefV2) or plan.meta.prompt_version != "v2"):
+            raise PlanInvalid("Shot revisions require a saved V2 creative plan.")
+        spec = self._registry.get(plan.params.target_model)
+        shots = plan.treatment.all_shots
+        indices = [shot.index for shot in shots]
+        if (not shots or indices != list(range(1, len(shots) + 1))
+                or [p.shot_index for p in plan.prompts] != indices
+                or sum(shot.duration_seconds for shot in shots) != plan.params.duration_seconds):
+            raise PlanInvalid("Source shot timeline is inconsistent.")
+        if patch.shot_index not in indices:
+            raise PlanInvalid("Requested shot does not exist.")
+        original = shots[patch.shot_index - 1]
+        if patch.description is not None and (
+            set(ASSET_TOKEN.findall(patch.description)) != set(ASSET_TOKEN.findall(original.description))
+        ):
+            raise PlanInvalid("Revised description must preserve existing asset tokens.")
+        candidate = plan.treatment.model_copy(deep=True)
+        updates = patch.model_dump(exclude={"shot_index"}, exclude_none=True)
+        revised = ShotV2.model_validate(original.model_dump() | updates)
+        if revised == original:
+            raise PlanInvalid("Shot revision must change at least one creative field.")
+        # Preserve duration, binding, continuity, audio and required constraint fields.
+        for scene in candidate.scenes:
+            for i, shot in enumerate(scene.shots):
+                if shot.index == patch.shot_index:
+                    scene.shots[i] = revised
+        ctx = PipelineContext(
+            request=plan.request.model_copy(deep=True), spec=spec,
+            params=plan.params.model_copy(deep=True), brief=plan.brief.model_copy(deep=True),
+            treatment=candidate, warnings=list(plan.warnings),
+        )
+        await self._compile_only.run(ctx)
+        for previous, current in zip(plan.prompts, ctx.prompts, strict=True):
+            if previous.shot_index != patch.shot_index:
+                if previous != current:
+                    raise PlanInvalid("Revision would change another compiled shot; recompile or replan first.")
+            else:
+                if (previous.model_id != current.model_id or previous.mode != current.mode
+                        or previous.endpoint != current.endpoint or previous.duration_seconds != current.duration_seconds
+                        or {k: v for k, v in previous.gateway_payload.items() if k != "prompt"}
+                        != {k: v for k, v in current.gateway_payload.items() if k != "prompt"}):
+                    raise PlanInvalid("Revision would change the shot execution settings.")
+                if previous.prompt == current.prompt:
+                    raise PlanInvalid("Revision does not change the compiled prompt.")
+        ctx.warnings.append("Shot revised; inherited plan warnings may require review. Creative quality and continuity not reassessed.")
+        return PromptPlan(
+            request=ctx.request, params=ctx.params, brief=ctx.brief, treatment=candidate,
+            prompts=ctx.prompts, warnings=ctx.warnings,
+            meta=plan.meta.model_copy(update={
+                "recompiled_from": None, "revised_from": plan.id, "revised_shot_index": patch.shot_index,
+                "timings_ms": ctx.timings_ms, "quality": QualityReport(status="not_reassessed"),
+                "llm_execution": LLMExecutionReport(),
+            }, deep=True),
         )

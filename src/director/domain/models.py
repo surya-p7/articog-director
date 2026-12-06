@@ -318,6 +318,8 @@ class AssetInspectionDraft(StrictBase):
 
 
 class PlanMetaV2(PlanMeta):
+    revised_from: str | None = None
+    revised_shot_index: int | None = Field(default=None, ge=1)
     planning_model_id: str
     model_profile_version: str
     creative_playbook: str

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Header
 from director.api.deps import Principal, get_container, get_principal
 from director.container import Container
 from director.domain.keyframes import KeyframePlan
-from director.domain.models import IdeaRequest, PromptPlan, RecompileRequest
+from director.domain.models import IdeaRequest, PromptPlan, RecompileRequest, ShotPatch
 
 router = APIRouter(prefix="/plans", tags=["plans"])
 
@@ -52,3 +52,17 @@ async def get_keyframes(
 ) -> KeyframePlan:
     """Read-only still-frame briefs; does not generate images or change the plan."""
     return await container.plans.keyframes(principal.tenant_id, plan_id)
+
+
+@router.post("/{plan_id}/revise-shot", response_model=PromptPlan, status_code=201)
+async def revise_shot(
+    plan_id: str,
+    body: ShotPatch,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: Principal = Depends(get_principal),
+    container: Container = Depends(get_container),
+) -> PromptPlan:
+    """Create an immutable child plan with one explicitly revised V2 shot."""
+    return await container.plans.revise_shot(
+        principal.tenant_id, plan_id, body, idempotency_key=idempotency_key,
+    )
