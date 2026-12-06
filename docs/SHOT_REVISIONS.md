@@ -34,3 +34,5 @@ jobs are unchanged. No generated clip is reused, replaced, queued or dispatched;
 all job records remain blocked. Actual shot regeneration requires verified
 Gateway auth, asset ownership, billing, artifact versioning and worker integration.
 No database migration: lineage is stored in the existing JSONB plan document.
+
+PR 29 adds [operator-attested local clip inventory and reuse comparison](CLIP_PROVENANCE.md). Actual authorized artifact reuse remains pending.

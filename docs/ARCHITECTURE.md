@@ -59,3 +59,5 @@ PR 26 adds optional [audiovisual local preview assembly](LOCAL_PREVIEW.md) with 
 PR 27 adds [local music and narration mixing](LOCAL_PREVIEW.md) with gains, music fades and optional sidechain ducking. Live media orchestration remains blocked.
 
 PR 28 replaces filter-graph sidechain ducking with a bounded PCM gain envelope after PR 27's decoded audio recovery regression failed in CI. No new media integration is enabled.
+
+PR 29 adds [operator-attested local clip inventory and reuse comparison](CLIP_PROVENANCE.md). Actual authorized artifact reuse remains pending.
