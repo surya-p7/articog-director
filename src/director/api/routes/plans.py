@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Header
 
 from director.api.deps import Principal, get_container, get_principal
 from director.container import Container
+from director.domain.keyframes import KeyframePlan
 from director.domain.models import IdeaRequest, PromptPlan, RecompileRequest
 
 router = APIRouter(prefix="/plans", tags=["plans"])
@@ -41,3 +42,13 @@ async def recompile_plan(
     return await container.plans.recompile(
         principal.tenant_id, plan_id, body.target_model, idempotency_key=idempotency_key
     )
+
+
+@router.get("/{plan_id}/keyframes", response_model=KeyframePlan)
+async def get_keyframes(
+    plan_id: str,
+    principal: Principal = Depends(get_principal),
+    container: Container = Depends(get_container),
+) -> KeyframePlan:
+    """Read-only still-frame briefs; does not generate images or change the plan."""
+    return await container.plans.keyframes(principal.tenant_id, plan_id)

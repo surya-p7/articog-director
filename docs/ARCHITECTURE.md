@@ -49,3 +49,5 @@ planning shots, choosing how assets are used, and writing prompts each model und
 | E | Rate limiting (Redis), usage/credit pre-checks, OpenTelemetry + Sentry, prompt evals and a critic stage |
 
 PR 23 implements a [local silent preview assembler](LOCAL_PREVIEW.md) for trusted clips. Production stitching and audio composition remain pending.
+
+PR 24 adds [read-only V2 keyframe briefs](KEYFRAMES.md); actual image generation, frame conditioning and visual continuity validation remain pending.

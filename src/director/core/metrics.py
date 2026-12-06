@@ -7,7 +7,7 @@ from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, gene
 
 STAGES = frozenset({"inspect_assets", "understand", "plan", "bind_assets", "compile", "quality", "critique", "repair"})
 ROUTES = frozenset({"/healthz", "/readyz", "/v1/models", "/v1/plans", "/v1/plans/{plan_id}",
-                    "/v1/plans/{plan_id}/recompile", "/v1/projects", "/v1/projects/{project_id}", "/metrics", "/docs", "/redoc", "/openapi.json"})
+                    "/v1/plans/{plan_id}/recompile", "/v1/plans/{plan_id}/keyframes", "/v1/projects", "/v1/projects/{project_id}", "/metrics", "/docs", "/redoc", "/openapi.json"})
 PROVIDERS = frozenset({"fake", "openai", "anthropic", "openrouter"})
 REASONS = frozenset({"tenant_rate_limit", "tenant_concurrency_limit", "global_concurrency_limit"})
 METHODS = frozenset({"GET", "POST", "OPTIONS", "HEAD", "PUT", "PATCH", "DELETE"})
