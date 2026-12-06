@@ -66,3 +66,11 @@ A per-request deadline (default 180s) and shared logical LLM call/output-allowan
 retries. V2 metadata records logical calls by stage and requested output allowances, not actual
 billed tokens, input tokens, SDK transport retries or financial cost. Recompile uses zero LLM
 calls and marks quality not reassessed. No paid evaluations were performed.
+
+## PR 6: evaluation foundation
+
+See evaluation/README.md. The synthetic 100-case dataset and offline/live-LLM runner support
+raw, generic, V1 and V2 arms, technical checks, latency and call accounting. Live LLM use
+requires explicit opt-in and a case cap. Comparable single-clip text-to-video manifests are
+exported for manual experiments only; no automated paid video dispatch. Human outcome
+validation and cost summaries are separate from prompt checks. No empirical quality claims.
