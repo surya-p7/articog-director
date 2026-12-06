@@ -12,6 +12,7 @@ from director.core.errors import (
     PlanConflict,
     StorageUnavailable,
 )
+from director.domain.execution import AttemptStatus
 from director.engine.engine import PromptEngine
 from director.llm.fake import FakeLLMClient
 from director.models.registry import build_default_registry
@@ -261,5 +262,60 @@ async def test_postgres_project_atomic_replay_and_restart(idea_model):
         try:
             for table in ("generation_jobs", "project_shots", "projects", "plans"):
                 await conn.execute(f"DELETE FROM director.{table} WHERE tenant_id IN ($1, $2)", tenant, other)
+        finally:
+            await conn.close()
+
+
+async def test_postgres_rehearsal_journal_restart_and_fencing(idea_model):
+    dsn = os.environ.get("TEST_DIRECTOR_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("Explicit disposable PostgreSQL test DSN required")
+    import asyncpg
+
+    settings = Settings(_env_file=None, env="test", storage_backend="postgres", database_url=dsn)
+    await migrate(settings)
+    tenant = "test_" + uuid4().hex
+    other = tenant + "_other"
+    first = PostgresPlanRepository(dsn=dsn, min_size=1, max_size=2, timeout_s=5)
+    second = PostgresPlanRepository(dsn=dsn, min_size=1, max_size=2, timeout_s=5)
+    try:
+        await first.start()
+        await second.start()
+        engine = PromptEngine(
+            llm=FakeLLMClient(), templates=PromptTemplates("v2"), registry=build_default_registry(),
+            settings=Settings(_env_file=None, env="test", prompt_version="v2"),
+        )
+        plan = await engine.create_plan(idea_model.model_copy(update={"target_model": "seedance-2.0"}))
+        await first.save(tenant, plan)
+        project = await first.create_project(tenant, project_from_plan(plan))
+        job_id = project.shots[0].job.id
+        a, b = await asyncio.gather(
+            first.init_rehearsal_attempt(tenant, job_id), second.init_rehearsal_attempt(tenant, job_id),
+        )
+        assert a == b and a.status == AttemptStatus.READY
+        assert await first.init_rehearsal_attempt(other, job_id) is None
+        claimed = a.claim()
+        assert not await second.cas_rehearsal_attempt(other, a, claimed)
+        results = await asyncio.gather(
+            first.cas_rehearsal_attempt(tenant, a, claimed), second.cas_rehearsal_attempt(tenant, a, claimed),
+        )
+        assert results.count(True) == 1
+        await first.aclose()
+        await first.start()
+        assert await first.get_rehearsal_attempt(tenant, job_id) == claimed
+        assert not await first.cas_rehearsal_attempt(tenant, a, claimed)
+        unknown = claimed.uncertain()
+        assert await first.cas_rehearsal_attempt(tenant, claimed, unknown)
+        assert not await second.cas_rehearsal_attempt(tenant, claimed, claimed.accepted("late_receipt"))
+        assert await second.init_rehearsal_attempt(tenant, job_id) == unknown
+        assert await first.get_rehearsal_attempt(other, job_id) is None
+        assert await second.get_project(tenant, project.id) == project
+    finally:
+        await first.aclose()
+        await second.aclose()
+        conn = await asyncpg.connect(dsn)
+        try:
+            for table in ("rehearsal_attempts", "generation_jobs", "project_shots", "projects", "plans"):
+                await conn.execute(f"DELETE FROM director.{table} WHERE tenant_id = $1", tenant)
         finally:
             await conn.close()

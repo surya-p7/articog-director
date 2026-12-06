@@ -35,7 +35,7 @@ class Attempt:
 
     def accepted(self, remote_id: str) -> Attempt:
         self._require(AttemptStatus.SUBMITTING)
-        if not remote_id or not remote_id.strip():
+        if not remote_id or not 1 <= len(remote_id.strip()) <= 256:
             raise ValueError("Missing submission receipt")
         return replace(self, status=AttemptStatus.SUBMITTED, remote_id=remote_id, revision=self.revision + 1)
 
@@ -51,10 +51,28 @@ class Attempt:
         if status not in (AttemptStatus.SUBMITTED, AttemptStatus.SUCCEEDED, AttemptStatus.FAILED):
             raise ValueError("Invalid poll outcome")
         if status == AttemptStatus.SUCCEEDED:
-            if not artifact_id or not artifact_id.strip():
+            if not artifact_id or not 1 <= len(artifact_id.strip()) <= 256:
                 raise ValueError("Successful job must have an artifact identifier")
         elif artifact_id is not None:
             raise ValueError("Only a successful job can have an artifact identifier")
         if status == AttemptStatus.SUBMITTED:
             return self
         return replace(self, status=status, artifact_id=artifact_id, revision=self.revision + 1)
+
+
+def valid_successor(previous: Attempt, updated: Attempt) -> bool:
+    """Require an exact legal state transition, not just an increasing revision."""
+    try:
+        if previous.status == AttemptStatus.READY:
+            return updated == previous.claim()
+        if previous.status == AttemptStatus.SUBMITTING:
+            if updated.status == AttemptStatus.UNKNOWN:
+                return updated == previous.uncertain()
+            if updated.status == AttemptStatus.SUBMITTED and updated.remote_id is not None:
+                return updated == previous.accepted(updated.remote_id)
+        if previous.status == AttemptStatus.SUBMITTED and previous.remote_id is not None:
+            if updated.status in (AttemptStatus.SUCCEEDED, AttemptStatus.FAILED):
+                return updated == previous.observe(previous.remote_id, updated.status, updated.artifact_id)
+    except ValueError:
+        return False
+    return False

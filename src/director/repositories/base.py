@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from director.domain.execution import Attempt
 from director.domain.models import PromptPlan
 from director.domain.projects import VideoProject
 from director.repositories.admission import AdmissionLimits
@@ -41,3 +42,9 @@ class PlanRepository(Protocol):
         ...
 
     async def get_project(self, tenant_id: str, project_id: str) -> VideoProject | None: ...
+
+    async def init_rehearsal_attempt(self, tenant_id: str, job_id: str) -> Attempt | None: ...
+
+    async def get_rehearsal_attempt(self, tenant_id: str, job_id: str) -> Attempt | None: ...
+
+    async def cas_rehearsal_attempt(self, tenant_id: str, previous: Attempt, updated: Attempt) -> bool: ...

@@ -69,3 +69,7 @@ PR 12 adds admission tables. Apply the migration with old workers stopped. See [
 ## Schema version 4
 
 PR 17 adds draft project, shot and blocked job tables. Stop older workers, apply the explicit migration, and grant the runtime role SELECT/INSERT on the three new tables. See [projects](PROJECTS.md).
+
+## Schema version 5
+
+PR 19 adds a separate rehearsal-only attempt journal. Stop older workers and apply the migration. Production API role needs SELECT for readiness only; do not grant write access to the rehearsal table in production. See [workflow rehearsal](WORKFLOW_REHEARSAL.md). Existing jobs remain blocked.
