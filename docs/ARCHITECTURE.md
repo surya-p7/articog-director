@@ -43,7 +43,7 @@ planning shots, choosing how assets are used, and writing prompts each model und
 | Phase | Scope |
 |---|---|
 | **A (this zip)** | Prompt engine, model registry, compilers, API, offline tests |
-| B | Opt-in PostgreSQL plan persistence and explicit SQL migration (PR 10); future projects/shots/jobs tables and gateway dispatch with service auth |
+| B | Opt-in PostgreSQL plan persistence and explicit SQL migration (PR 10); draft projects/shots/jobs (PR 17); future gateway dispatch with service auth |
 | C | Durable workflow (Temporal / Inngest / ARQ+Redis): plan → keyframes → shot jobs → poll → retries → resume |
 | D | Keyframe stage (Nano Banana/GPT Image first frames for continuity), per-shot regenerate, stitching (ffmpeg worker), music/VO |
 | E | Rate limiting (Redis), usage/credit pre-checks, OpenTelemetry + Sentry, prompt evals and a critic stage |

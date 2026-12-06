@@ -19,6 +19,7 @@ from director.prompts.templates import PromptTemplates
 from director.repositories.admission import AdmissionLimits
 from director.repositories.migrate import migrate
 from director.repositories.postgres import PostgresPlanRepository
+from director.services.projects import project_from_plan
 
 
 def test_postgres_settings_require_dsn():
@@ -196,5 +197,69 @@ async def test_postgres_admission_shared_across_workers():
             await conn.execute(
                 "DELETE FROM director.admission_windows WHERE tenant_id = ANY($1::text[])", [tenant, other, third]
             )
+        finally:
+            await conn.close()
+
+
+async def test_postgres_project_atomic_replay_and_restart(idea_model):
+    dsn = os.environ.get("TEST_DIRECTOR_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("Explicit disposable PostgreSQL test DSN required")
+    import asyncpg
+
+    settings = Settings(_env_file=None, env="test", storage_backend="postgres", database_url=dsn)
+    await migrate(settings)
+    await migrate(settings)
+    tenant = "test_" + uuid4().hex
+    other = tenant + "_other"
+    first = PostgresPlanRepository(dsn=dsn, min_size=1, max_size=2, timeout_s=5)
+    second = PostgresPlanRepository(dsn=dsn, min_size=1, max_size=2, timeout_s=5)
+    try:
+        await first.start()
+        await second.start()
+        engine = PromptEngine(
+            llm=FakeLLMClient(), templates=PromptTemplates("v2"), registry=build_default_registry(),
+            settings=Settings(_env_file=None, env="test", prompt_version="v2"),
+        )
+        plan = await engine.create_plan(idea_model.model_copy(update={"target_model": "seedance-2.0"}))
+        await first.save(tenant, plan)
+        a, b = await asyncio.gather(
+            first.create_project(tenant, project_from_plan(plan)),
+            second.create_project(tenant, project_from_plan(plan)),
+        )
+        assert a == b
+        assert len(a.shots) == len(plan.prompts)
+        assert await second.get_project(other, a.id) is None
+        # Identical plan IDs in distinct tenants produce distinct projects.
+        await second.save(other, plan)
+        separate = await second.create_project(other, project_from_plan(plan))
+        assert separate.id != a.id
+        await first.aclose()
+        await first.start()
+        assert await first.get_project(tenant, a.id) == a
+        assert await first.get_project(other, separate.id) == separate
+        assert await first.create_project(tenant, project_from_plan(plan)) == a
+        conn = await asyncpg.connect(dsn)
+        try:
+            counts = await conn.fetchrow(
+                """SELECT
+                    (SELECT count(*) FROM director.projects WHERE tenant_id = $1) AS projects,
+                    (SELECT count(*) FROM director.project_shots WHERE tenant_id = $1) AS shots,
+                    (SELECT count(*) FROM director.generation_jobs WHERE tenant_id = $1) AS jobs""",
+                tenant,
+            )
+            assert counts["projects"] == 1
+            assert counts["shots"] == counts["jobs"] == len(a.shots)
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute("UPDATE director.generation_jobs SET status = 'queued' WHERE tenant_id = $1", tenant)
+        finally:
+            await conn.close()
+    finally:
+        await first.aclose()
+        await second.aclose()
+        conn = await asyncpg.connect(dsn)
+        try:
+            for table in ("generation_jobs", "project_shots", "projects", "plans"):
+                await conn.execute(f"DELETE FROM director.{table} WHERE tenant_id IN ($1, $2)", tenant, other)
         finally:
             await conn.close()

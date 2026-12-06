@@ -16,6 +16,7 @@ from director.repositories.base import PlanRepository
 from director.repositories.memory import InMemoryPlanRepository
 from director.repositories.postgres import PostgresPlanRepository
 from director.services.plans import PlanService
+from director.services.projects import ProjectService
 
 
 @dataclass
@@ -25,6 +26,7 @@ class Container:
     registry: ModelRegistry
     plans: PlanService
     repo: PlanRepository
+    projects: ProjectService
 
     async def start(self) -> None:
         await self.repo.start()
@@ -58,4 +60,7 @@ def build_container(settings: Settings, *, asset_resolver: AssetResolver | None 
     limits = AdmissionLimits(
         settings.tenant_requests_per_minute, settings.tenant_concurrency, settings.global_concurrency
     ) if settings.admission_enabled else None
-    return Container(settings=settings, llm=llm, registry=registry, plans=PlanService(engine, repo, limits), repo=repo)
+    return Container(
+        settings=settings, llm=llm, registry=registry, plans=PlanService(engine, repo, limits),
+        repo=repo, projects=ProjectService(repo, limits),
+    )
