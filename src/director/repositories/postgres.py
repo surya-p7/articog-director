@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
+from uuid import uuid4
 
 from pydantic import ValidationError
 
 from director.core.errors import PlanConflict, StorageUnavailable
 from director.domain.models import PromptPlan
+from director.repositories.admission import AdmissionLimits
 from director.repositories.idempotency import Reservation
 from director.repositories.postgres_schema import SCHEMA_VERSION, VERSION_QUERY
 
@@ -37,6 +39,21 @@ FAIL = """
 UPDATE director.idempotency SET status = 'failed', updated_at = now()
 WHERE tenant_id = $1 AND key_hash = $2 AND fingerprint = $3 AND status = 'pending'
 """
+# One short transaction serializes admission decisions across workers. Never hold
+# a connection or an advisory lock during LLM execution.
+ADMISSION_LOCK = 914287302
+WINDOW = "SELECT floor(extract(epoch FROM clock_timestamp()) / 60)::bigint"
+GET_WINDOW = "SELECT window_id, admitted FROM director.admission_windows WHERE tenant_id = $1"
+COUNT_ACTIVE = """
+SELECT count(*) AS total, count(*) FILTER (WHERE tenant_id = $1) AS tenant
+FROM director.admission_active
+"""
+UPDATE_WINDOW = """
+INSERT INTO director.admission_windows (tenant_id, window_id, admitted) VALUES ($1, $2, $3)
+ON CONFLICT (tenant_id) DO UPDATE SET window_id = EXCLUDED.window_id, admitted = EXCLUDED.admitted
+"""
+ADD_ACTIVE = "INSERT INTO director.admission_active (token, tenant_id) VALUES ($1, $2)"
+RELEASE_ACTIVE = "DELETE FROM director.admission_active WHERE token = $1 AND tenant_id = $2"
 READINESS_QUERY = "SELECT plan_id FROM director.plans WHERE tenant_id = $1 AND plan_id = $2 LIMIT 1"
 
 
@@ -83,6 +100,8 @@ class PostgresPlanRepository:
                     return False
                 await conn.fetchval(READINESS_QUERY, "", "")
                 await conn.fetchrow(GET_RESERVATION, "", "")
+                await conn.fetchrow(GET_WINDOW, "")
+                await conn.fetchrow(COUNT_ACTIVE, "")
                 return True
         except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
             return False
@@ -172,3 +191,33 @@ class PostgresPlanRepository:
                 await conn.execute(FAIL, tenant_id, key, fingerprint)
         except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
             raise StorageUnavailable("Could not record request failure.") from None
+
+    async def admit(self, tenant_id: str, limits: AdmissionLimits) -> str:
+        import asyncpg
+
+        pool = self._require_pool()
+        token = uuid4().hex
+        try:
+            async with pool.acquire(timeout=self._timeout) as conn:
+                async with conn.transaction(isolation="read_committed"):
+                    await conn.execute("SELECT pg_advisory_xact_lock($1)", ADMISSION_LOCK)
+                    window = await conn.fetchval(WINDOW)
+                    previous = await conn.fetchrow(GET_WINDOW, tenant_id)
+                    count = previous["admitted"] if previous and previous["window_id"] == window else 0
+                    active = await conn.fetchrow(COUNT_ACTIVE, tenant_id)
+                    limits.check(admitted=count, tenant_active=active["tenant"], global_active=active["total"])
+                    await conn.execute(UPDATE_WINDOW, tenant_id, window, count + 1)
+                    await conn.execute(ADD_ACTIVE, token, tenant_id)
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
+            raise StorageUnavailable("Could not acquire request admission.") from None
+        return token
+
+    async def release(self, tenant_id: str, token: str) -> None:
+        import asyncpg
+
+        pool = self._require_pool()
+        try:
+            async with pool.acquire(timeout=self._timeout) as conn:
+                await conn.execute(RELEASE_ACTIVE, token, tenant_id)
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
+            raise StorageUnavailable("Could not release request admission.") from None

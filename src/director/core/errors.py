@@ -100,3 +100,12 @@ class IdempotencyPending(DomainError):
 class IdempotencyFailed(DomainError):
     status_code = 409
     code = "idempotency_failed"
+
+
+class AdmissionRejected(DomainError):
+    status_code = 429
+    code = "admission_rejected"
+
+    def __init__(self, reason: str, message: str, retry_after: int) -> None:
+        super().__init__(message, details={"reason": reason})
+        self.retry_after = retry_after

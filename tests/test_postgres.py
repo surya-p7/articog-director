@@ -5,11 +5,18 @@ from uuid import uuid4
 import pytest
 
 from director.core.config import Settings
-from director.core.errors import IdempotencyConflict, IdempotencyPending, PlanConflict, StorageUnavailable
+from director.core.errors import (
+    AdmissionRejected,
+    IdempotencyConflict,
+    IdempotencyPending,
+    PlanConflict,
+    StorageUnavailable,
+)
 from director.engine.engine import PromptEngine
 from director.llm.fake import FakeLLMClient
 from director.models.registry import build_default_registry
 from director.prompts.templates import PromptTemplates
+from director.repositories.admission import AdmissionLimits
 from director.repositories.migrate import migrate
 from director.repositories.postgres import PostgresPlanRepository
 
@@ -131,5 +138,63 @@ async def test_postgres_idempotency_across_workers(idea_model):
         try:
             await conn.execute("DELETE FROM director.idempotency WHERE tenant_id IN ($1, $2)", tenant, tenant + "_other")
             await conn.execute("DELETE FROM director.plans WHERE tenant_id = $1", tenant)
+        finally:
+            await conn.close()
+
+
+async def test_postgres_admission_shared_across_workers():
+    dsn = os.environ.get("TEST_DIRECTOR_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("Explicit disposable PostgreSQL test DSN required")
+    import asyncpg
+
+    settings = Settings(_env_file=None, env="test", storage_backend="postgres", database_url=dsn)
+    await migrate(settings)
+    tenant = "test_" + uuid4().hex
+    other = tenant + "_other"
+    third = tenant + "_third"
+    limits = AdmissionLimits(100, 1, 2)
+    first = PostgresPlanRepository(dsn=dsn, min_size=1, max_size=2, timeout_s=5)
+    second = PostgresPlanRepository(dsn=dsn, min_size=1, max_size=2, timeout_s=5)
+    try:
+        await first.start()
+        await second.start()
+
+        async def claim(repo):
+            try:
+                return await repo.admit(tenant, limits)
+            except AdmissionRejected as exc:
+                assert exc.details["reason"] == "tenant_concurrency_limit"
+                return None
+
+        tokens = await asyncio.gather(claim(first), claim(second))
+        assert tokens.count(None) == 1
+        token = next(t for t in tokens if t is not None)
+        other_token = await second.admit(other, limits)
+        with pytest.raises(AdmissionRejected) as caught:
+            await first.admit(third, limits)
+        assert caught.value.details["reason"] == "global_concurrency_limit"
+        await first.release(other, token)
+        with pytest.raises(AdmissionRejected):
+            await second.admit(tenant, limits)
+        await first.aclose()
+        await first.start()
+        with pytest.raises(AdmissionRejected):
+            await first.admit(tenant, limits)
+        await second.release(tenant, token)
+        new_token = await first.admit(third, limits)
+        await first.release(third, new_token)
+        await second.release(other, other_token)
+    finally:
+        await first.aclose()
+        await second.aclose()
+        conn = await asyncpg.connect(dsn)
+        try:
+            await conn.execute(
+                "DELETE FROM director.admission_active WHERE tenant_id = ANY($1::text[])", [tenant, other, third]
+            )
+            await conn.execute(
+                "DELETE FROM director.admission_windows WHERE tenant_id = ANY($1::text[])", [tenant, other, third]
+            )
         finally:
             await conn.close()

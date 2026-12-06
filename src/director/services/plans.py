@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from director.core.errors import DomainError, InvalidIdempotencyKey, NotFound
 from director.domain.models import IdeaRequest, PromptPlan
 from director.engine.engine import PromptEngine
+from director.repositories.admission import AdmissionLimits
 from director.repositories.base import PlanRepository
 
 logger = logging.getLogger(__name__)
@@ -26,10 +27,28 @@ def request_identity(key: str, operation: str, body: dict) -> tuple[str, str]:
 class PlanService:
     """Application layer: orchestrates engine + persistence with tenant-scoped idempotency."""
 
-    def __init__(self, engine: PromptEngine, repo: PlanRepository) -> None:
+    def __init__(self, engine: PromptEngine, repo: PlanRepository, limits: AdmissionLimits | None = None) -> None:
         self._engine, self._repo = engine, repo
+        self._limits = limits
 
     async def _execute(
+        self, tenant_id: str, key: str | None, operation: str, body: dict,
+        produce: Callable[[], Awaitable[PromptPlan]],
+    ) -> PromptPlan:
+        # Admission precedes idempotency reservation so a 429 never poisons the key.
+        if self._limits is None:
+            return await self._execute_reserved(tenant_id, key, operation, body, produce)
+        token = await self._repo.admit(tenant_id, self._limits)
+        try:
+            return await self._execute_reserved(tenant_id, key, operation, body, produce)
+        finally:
+            try:
+                await self._repo.release(tenant_id, token)
+            except DomainError:
+                # Retain the slot on uncertain release; do not mask the plan outcome.
+                logger.warning("Could not release request admission")
+
+    async def _execute_reserved(
         self, tenant_id: str, key: str | None, operation: str, body: dict,
         produce: Callable[[], Awaitable[PromptPlan]],
     ) -> PromptPlan:
