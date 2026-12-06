@@ -10,7 +10,7 @@ from director import __version__
 from director.api.body_guard import BodyGuardMiddleware
 from director.api.errors import register_exception_handlers
 from director.api.middleware import RequestContextMiddleware
-from director.api.routes import health, models, plans
+from director.api.routes import health, models, plans, projects
 from director.container import Container, build_container
 from director.core.config import Settings, get_settings
 from director.core.logging import configure_logging
@@ -69,4 +69,5 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
     app.include_router(health.router)
     app.include_router(models.router, prefix="/v1")
     app.include_router(plans.router, prefix="/v1")
+    app.include_router(projects.router, prefix="/v1")
     return app

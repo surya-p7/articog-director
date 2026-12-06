@@ -3,8 +3,9 @@ from __future__ import annotations
 from time import monotonic
 from uuid import uuid4
 
-from director.core.errors import PlanConflict, StorageUnavailable
+from director.core.errors import NotFound, PlanConflict, StorageUnavailable
 from director.domain.models import PromptPlan
+from director.domain.projects import VideoProject
 from director.repositories.admission import AdmissionLimits
 from director.repositories.idempotency import Reservation
 
@@ -17,6 +18,8 @@ class InMemoryPlanRepository:
         self._reservations: dict[tuple[str, str], Reservation] = {}
         self._admitted: dict[str, tuple[int, int]] = {}
         self._active: dict[str, str] = {}
+        self._projects: dict[tuple[str, str], VideoProject] = {}
+        self._project_by_plan: dict[tuple[str, str], str] = {}
 
     async def start(self) -> None:
         pass
@@ -28,6 +31,8 @@ class InMemoryPlanRepository:
         return True
 
     async def save(self, tenant_id: str, plan: PromptPlan) -> None:
+        if (tenant_id, plan.id) in self._plans:
+            raise PlanConflict("A plan with this identifier already exists.")
         self._plans[(tenant_id, plan.id)] = plan.model_copy(deep=True)
 
     async def get(self, tenant_id: str, plan_id: str) -> PromptPlan | None:
@@ -81,3 +86,21 @@ class InMemoryPlanRepository:
     async def release(self, tenant_id: str, token: str) -> None:
         if self._active.get(token) == tenant_id:
             del self._active[token]
+
+    async def create_project(self, tenant_id: str, project: VideoProject) -> VideoProject:
+        plan_slot = (tenant_id, project.plan_id)
+        if plan_slot not in self._plans:
+            raise NotFound("Plan not found.")
+        existing = self._project_by_plan.get(plan_slot)
+        if existing is not None:
+            return self._projects[(tenant_id, existing)].model_copy(deep=True)
+        slot = (tenant_id, project.id)
+        if slot in self._projects:
+            raise PlanConflict("Project identifier already exists.")
+        self._projects[slot] = project.model_copy(deep=True)
+        self._project_by_plan[plan_slot] = project.id
+        return project.model_copy(deep=True)
+
+    async def get_project(self, tenant_id: str, project_id: str) -> VideoProject | None:
+        project = self._projects.get((tenant_id, project_id))
+        return project.model_copy(deep=True) if project else None

@@ -4,7 +4,7 @@ Migrations are run by an operator, never automatically by an API worker.
 """
 from __future__ import annotations
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MIGRATION_LOCK = 914287301
 
 CREATE_SCHEMA = """
@@ -58,6 +58,43 @@ CREATE TABLE director.admission_active (
 );
 CREATE INDEX director_admission_active_tenant_idx ON director.admission_active (tenant_id);
 UPDATE director.schema_version SET version = 3 WHERE singleton = true;
+"""
+
+MIGRATION_4 = """
+CREATE TABLE director.projects (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    plan_id text NOT NULL,
+    created_at timestamptz NOT NULL,
+    status text NOT NULL CHECK (status = 'draft'),
+    duration_seconds integer NOT NULL CHECK (duration_seconds BETWEEN 1 AND 120),
+    PRIMARY KEY (tenant_id, project_id),
+    UNIQUE (tenant_id, plan_id),
+    FOREIGN KEY (tenant_id, plan_id) REFERENCES director.plans (tenant_id, plan_id)
+);
+CREATE TABLE director.project_shots (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    shot_index integer NOT NULL CHECK (shot_index > 0),
+    scene_index integer NOT NULL CHECK (scene_index > 0),
+    duration_seconds integer NOT NULL CHECK (duration_seconds BETWEEN 1 AND 120),
+    model_id text NOT NULL,
+    PRIMARY KEY (tenant_id, project_id, shot_index),
+    FOREIGN KEY (tenant_id, project_id) REFERENCES director.projects (tenant_id, project_id)
+);
+CREATE TABLE director.generation_jobs (
+    tenant_id text NOT NULL,
+    job_id text NOT NULL,
+    project_id text NOT NULL,
+    shot_index integer NOT NULL,
+    status text NOT NULL CHECK (status = 'blocked'),
+    blocked_reason text NOT NULL CHECK (blocked_reason = 'gateway_unverified'),
+    PRIMARY KEY (tenant_id, job_id),
+    UNIQUE (tenant_id, project_id, shot_index),
+    FOREIGN KEY (tenant_id, project_id, shot_index)
+        REFERENCES director.project_shots (tenant_id, project_id, shot_index)
+);
+UPDATE director.schema_version SET version = 4 WHERE singleton = true;
 """
 
 VERSION_QUERY = "SELECT version FROM director.schema_version WHERE singleton = true"

@@ -65,3 +65,7 @@ PR 11 adds request reservations. See [idempotency](IDEMPOTENCY.md) for migration
 ## Schema version 3
 
 PR 12 adds admission tables. Apply the migration with old workers stopped. See [admission control](ADMISSION_CONTROL.md) for activation, runtime grants and crash recovery.
+
+## Schema version 4
+
+PR 17 adds draft project, shot and blocked job tables. Stop older workers, apply the explicit migration, and grant the runtime role SELECT/INSERT on the three new tables. See [projects](PROJECTS.md).

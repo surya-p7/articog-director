@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from director.domain.models import PromptPlan
+from director.domain.projects import VideoProject
 from director.repositories.admission import AdmissionLimits
 
 
@@ -34,3 +35,9 @@ class PlanRepository(Protocol):
     async def admit(self, tenant_id: str, limits: AdmissionLimits) -> str: ...
 
     async def release(self, tenant_id: str, token: str) -> None: ...
+
+    async def create_project(self, tenant_id: str, project: VideoProject) -> VideoProject:
+        """Atomically create a draft, or return the existing draft for this tenant and plan."""
+        ...
+
+    async def get_project(self, tenant_id: str, project_id: str) -> VideoProject | None: ...

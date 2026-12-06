@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from director.core.errors import PlanConflict, StorageUnavailable
 from director.domain.models import PromptPlan
+from director.domain.projects import GenerationJob, ProjectShot, VideoProject
 from director.repositories.admission import AdmissionLimits
 from director.repositories.idempotency import Reservation
 from director.repositories.postgres_schema import SCHEMA_VERSION, VERSION_QUERY
@@ -54,6 +55,33 @@ ON CONFLICT (tenant_id) DO UPDATE SET window_id = EXCLUDED.window_id, admitted =
 """
 ADD_ACTIVE = "INSERT INTO director.admission_active (token, tenant_id) VALUES ($1, $2)"
 RELEASE_ACTIVE = "DELETE FROM director.admission_active WHERE token = $1 AND tenant_id = $2"
+INSERT_PROJECT = """
+INSERT INTO director.projects (tenant_id, project_id, plan_id, created_at, status, duration_seconds)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (tenant_id, plan_id) DO NOTHING RETURNING project_id
+"""
+PROJECT_BY_PLAN = "SELECT project_id FROM director.projects WHERE tenant_id = $1 AND plan_id = $2"
+GET_PROJECT = """
+SELECT project_id AS id, plan_id, created_at, status, duration_seconds
+FROM director.projects WHERE tenant_id = $1 AND project_id = $2
+"""
+GET_PROJECT_SHOTS = """
+SELECT s.shot_index, s.scene_index, s.duration_seconds, s.model_id,
+       j.job_id, j.status, j.blocked_reason
+FROM director.project_shots s
+LEFT JOIN director.generation_jobs j
+ON (s.tenant_id, s.project_id, s.shot_index) = (j.tenant_id, j.project_id, j.shot_index)
+WHERE s.tenant_id = $1 AND s.project_id = $2
+ORDER BY s.shot_index
+"""
+INSERT_SHOT = """
+INSERT INTO director.project_shots (tenant_id, project_id, shot_index, scene_index, duration_seconds, model_id)
+VALUES ($1, $2, $3, $4, $5, $6)
+"""
+INSERT_JOB = """
+INSERT INTO director.generation_jobs (tenant_id, job_id, project_id, shot_index, status, blocked_reason)
+VALUES ($1, $2, $3, $4, $5, $6)
+"""
 READINESS_QUERY = "SELECT plan_id FROM director.plans WHERE tenant_id = $1 AND plan_id = $2 LIMIT 1"
 
 
@@ -102,6 +130,8 @@ class PostgresPlanRepository:
                 await conn.fetchrow(GET_RESERVATION, "", "")
                 await conn.fetchrow(GET_WINDOW, "")
                 await conn.fetchrow(COUNT_ACTIVE, "")
+                await conn.fetchrow(GET_PROJECT, "", "")
+                await conn.fetch(GET_PROJECT_SHOTS, "", "")
                 return True
         except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
             return False
@@ -221,3 +251,58 @@ class PostgresPlanRepository:
                 await conn.execute(RELEASE_ACTIVE, token, tenant_id)
         except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
             raise StorageUnavailable("Could not release request admission.") from None
+
+    async def _read_project(self, conn: Any, tenant_id: str, project_id: str) -> VideoProject | None:
+        row = await conn.fetchrow(GET_PROJECT, tenant_id, project_id)
+        if row is None:
+            return None
+        shots = await conn.fetch(GET_PROJECT_SHOTS, tenant_id, project_id)
+        return VideoProject(**dict(row), shots=[
+            ProjectShot(
+                shot_index=s["shot_index"], scene_index=s["scene_index"], duration_seconds=s["duration_seconds"],
+                model_id=s["model_id"], job=GenerationJob(
+                    id=s["job_id"], status=s["status"], blocked_reason=s["blocked_reason"],
+                ),
+            ) for s in shots
+        ])
+
+    async def create_project(self, tenant_id: str, project: VideoProject) -> VideoProject:
+        import asyncpg
+
+        pool = self._require_pool()
+        try:
+            async with pool.acquire(timeout=self._timeout) as conn:
+                async with conn.transaction(isolation="read_committed"):
+                    inserted = await conn.fetchval(
+                        INSERT_PROJECT, tenant_id, project.id, project.plan_id,
+                        project.created_at, project.status, project.duration_seconds,
+                    )
+                    if inserted is None:
+                        existing = await conn.fetchval(PROJECT_BY_PLAN, tenant_id, project.plan_id)
+                        if existing is None:
+                            raise StorageUnavailable("Project reservation is unavailable.")
+                        stored = await self._read_project(conn, tenant_id, existing)
+                        if stored is None:
+                            raise StorageUnavailable("Stored project is unavailable.")
+                        return stored
+                    await conn.executemany(INSERT_SHOT, [
+                        (tenant_id, project.id, s.shot_index, s.scene_index, s.duration_seconds, s.model_id)
+                        for s in project.shots
+                    ])
+                    await conn.executemany(INSERT_JOB, [
+                        (tenant_id, s.job.id, project.id, s.shot_index, s.job.status, s.job.blocked_reason)
+                        for s in project.shots
+                    ])
+                    return project
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError, ValidationError):
+            raise StorageUnavailable("Could not persist the project.") from None
+
+    async def get_project(self, tenant_id: str, project_id: str) -> VideoProject | None:
+        import asyncpg
+
+        pool = self._require_pool()
+        try:
+            async with pool.acquire(timeout=self._timeout) as conn:
+                return await self._read_project(conn, tenant_id, project_id)
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError, ValidationError):
+            raise StorageUnavailable("Could not retrieve the project.") from None
