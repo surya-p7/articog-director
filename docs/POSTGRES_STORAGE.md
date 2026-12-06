@@ -61,3 +61,7 @@ milestones. No actual production database or Gateway was accessed.
 ## Schema version 2
 
 PR 11 adds request reservations. See [idempotency](IDEMPOTENCY.md) for migration, runtime grants, replay and failure semantics. Stop older workers before applying the migration. Existing plans are preserved.
+
+## Schema version 3
+
+PR 12 adds admission tables. Apply the migration with old workers stopped. See [admission control](ADMISSION_CONTROL.md) for activation, runtime grants and crash recovery.

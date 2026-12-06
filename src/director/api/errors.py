@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from director.core.errors import DomainError
+from director.core.errors import AdmissionRejected, DomainError
 from director.core.logging import request_id_var
 
 logger = logging.getLogger(__name__)
@@ -21,7 +21,8 @@ def _body(code: str, message: str, details: object = None) -> dict:
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(DomainError)
     async def domain_error(_: Request, exc: DomainError) -> JSONResponse:
-        return JSONResponse(_body(exc.code, exc.message, exc.details), status_code=exc.status_code)
+        headers = {"Retry-After": str(exc.retry_after)} if isinstance(exc, AdmissionRejected) else None
+        return JSONResponse(_body(exc.code, exc.message, exc.details), status_code=exc.status_code, headers=headers)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:

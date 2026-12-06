@@ -9,6 +9,7 @@ from director.repositories.postgres_schema import (
     CREATE_SCHEMA,
     MIGRATION_1,
     MIGRATION_2,
+    MIGRATION_3,
     MIGRATION_LOCK,
     SCHEMA_VERSION,
     VERSION_QUERY,
@@ -37,6 +38,9 @@ async def migrate(settings: Settings) -> None:
             if version == 1:
                 await conn.execute(MIGRATION_2)
                 version = 2
+            if version == 2:
+                await conn.execute(MIGRATION_3)
+                version = 3
             if version != SCHEMA_VERSION:
                 raise StorageUnavailable("Unsupported database schema version; migration required.")
     except (asyncpg.PostgresError, OSError, TimeoutError):

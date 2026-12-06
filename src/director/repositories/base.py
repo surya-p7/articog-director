@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from director.domain.models import PromptPlan
+from director.repositories.admission import AdmissionLimits
 
 
 class PlanRepository(Protocol):
@@ -29,3 +30,7 @@ class PlanRepository(Protocol):
     async def fail(self, tenant_id: str, key: str, fingerprint: str) -> None:
         """Mark a pending reservation failed; never overwrite a completed result."""
         ...
+
+    async def admit(self, tenant_id: str, limits: AdmissionLimits) -> str: ...
+
+    async def release(self, tenant_id: str, token: str) -> None: ...

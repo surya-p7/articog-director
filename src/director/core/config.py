@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     max_duration_seconds: int = Field(default=120, ge=4, le=120)
     max_shots: int = Field(default=12, ge=1, le=60)
 
+    admission_enabled: bool = False
+    tenant_requests_per_minute: int = Field(default=20, ge=1, le=10000)
+    tenant_concurrency: int = Field(default=2, ge=1, le=1000)
+    global_concurrency: int = Field(default=16, ge=1, le=10000)
+
     storage_backend: Literal["memory", "postgres"] = "memory"
     database_url: SecretStr | None = None
     database_pool_min: int = Field(default=1, ge=1, le=50)
@@ -87,6 +92,8 @@ class Settings(BaseSettings):
             raise ValueError("default duration must not exceed maximum duration")
         if self.asset_inspection and self.prompt_version != "v2":
             raise ValueError("Asset inspection requires V2 planning")
+        if self.tenant_concurrency > self.global_concurrency:
+            raise ValueError("Tenant concurrency exceeds global concurrency")
         if self.database_pool_min > self.database_pool_max:
             raise ValueError("Database minimum pool size exceeds maximum")
         if self.storage_backend == "postgres":

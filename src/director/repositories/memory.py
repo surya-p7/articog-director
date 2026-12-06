@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from time import monotonic
+from uuid import uuid4
+
 from director.core.errors import PlanConflict, StorageUnavailable
 from director.domain.models import PromptPlan
+from director.repositories.admission import AdmissionLimits
 from director.repositories.idempotency import Reservation
 
 
@@ -11,6 +15,8 @@ class InMemoryPlanRepository:
     def __init__(self) -> None:
         self._plans: dict[tuple[str, str], PromptPlan] = {}
         self._reservations: dict[tuple[str, str], Reservation] = {}
+        self._admitted: dict[str, tuple[int, int]] = {}
+        self._active: dict[str, str] = {}
 
     async def start(self) -> None:
         pass
@@ -55,3 +61,23 @@ class InMemoryPlanRepository:
         slot = (tenant_id, key)
         if self._reservations.get(slot) == Reservation(fingerprint):
             self._reservations[slot] = Reservation(fingerprint, "failed")
+
+    async def admit(self, tenant_id: str, limits: AdmissionLimits) -> str:
+        # No await between checks and updates: atomic within one event loop.
+        window = int(monotonic() // 60)
+        previous, count = self._admitted.get(tenant_id, (window, 0))
+        if previous != window:
+            count = 0
+        limits.check(
+            admitted=count,
+            tenant_active=sum(t == tenant_id for t in self._active.values()),
+            global_active=len(self._active),
+        )
+        token = uuid4().hex
+        self._admitted[tenant_id] = (window, count + 1)
+        self._active[token] = tenant_id
+        return token
+
+    async def release(self, tenant_id: str, token: str) -> None:
+        if self._active.get(token) == tenant_id:
+            del self._active[token]
