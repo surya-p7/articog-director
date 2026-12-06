@@ -2,6 +2,8 @@ name: ci
 on:
   push: { branches: [main] }
   pull_request:
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -28,3 +30,32 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check src tests
       - run: pytest -q
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: |
+          python -m venv /tmp/director-runtime
+          /tmp/director-runtime/bin/pip install ".[anthropic,openai,postgres,vision]"
+          /tmp/director-runtime/bin/pip freeze --exclude articog-director > /tmp/runtime-requirements.txt
+          pip install pip-audit
+          pip-audit --no-deps -r /tmp/runtime-requirements.txt
+  container-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t director-ci .
+      - run: |
+          set -eu
+          docker run -d --name director-ci --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop ALL --security-opt no-new-privileges --pids-limit 128 -p 127.0.0.1:18000:8000 -e DIRECTOR_ENV=test -e DIRECTOR_LLM_PROVIDER=fake director-ci
+          trap 'docker logs director-ci; docker rm -f director-ci' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:18000/readyz; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:18000/healthz
+          curl --fail --silent http://127.0.0.1:18000/readyz
+          test "$(docker exec director-ci id -u)" = "10001"

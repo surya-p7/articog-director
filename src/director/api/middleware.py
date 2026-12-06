@@ -21,7 +21,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:
         inbound = request.headers.get("x-request-id", "")
-        request_id = inbound if _SAFE_ID.match(inbound) else uuid4().hex
+        request_id = inbound if _SAFE_ID.fullmatch(inbound) else uuid4().hex
         token = request_id_var.set(request_id)
         metrics = getattr(request.app.state, 'metrics', None)
         if request.url.path == '/metrics':
