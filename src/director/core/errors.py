@@ -70,3 +70,13 @@ class StageFailed(DomainError):
 class GatewayError(DomainError):
     status_code = 502
     code = "gateway_error"
+
+
+class StorageUnavailable(DomainError):
+    status_code = 503
+    code = "storage_unavailable"
+
+
+class PlanConflict(DomainError):
+    status_code = 409
+    code = "plan_conflict"

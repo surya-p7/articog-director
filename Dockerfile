@@ -3,7 +3,7 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install --no-cache-dir --upgrade pip \
- && pip install --no-cache-dir --prefix=/install ".[anthropic,openai]"
+ && pip install --no-cache-dir --prefix=/install ".[anthropic,openai,postgres,vision]"
 
 FROM python:3.12-slim
 RUN useradd --create-home --uid 10001 app

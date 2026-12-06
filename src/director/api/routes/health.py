@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from director.api.deps import get_container
+from director.container import Container
+from director.core.errors import StorageUnavailable
 
 router = APIRouter(tags=["health"])
 
@@ -12,6 +16,8 @@ async def healthz() -> dict[str, str]:
 
 
 @router.get("/readyz")
-async def readyz() -> dict[str, str]:
-    """Readiness: extend with database/redis checks when those dependencies arrive."""
+async def readyz(container: Container = Depends(get_container)) -> dict[str, str]:
+    """Readiness: confirm configured plan storage is available."""
+    if not await container.ready():
+        raise StorageUnavailable("Plan storage is not ready.")
     return {"status": "ready"}

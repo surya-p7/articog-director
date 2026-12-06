@@ -1,0 +1,83 @@
+import os
+from uuid import uuid4
+
+import pytest
+
+from director.core.config import Settings
+from director.core.errors import PlanConflict, StorageUnavailable
+from director.engine.engine import PromptEngine
+from director.llm.fake import FakeLLMClient
+from director.models.registry import build_default_registry
+from director.prompts.templates import PromptTemplates
+from director.repositories.migrate import migrate
+from director.repositories.postgres import PostgresPlanRepository
+
+
+def test_postgres_settings_require_dsn():
+    with pytest.raises(ValueError, match="DIRECTOR_DATABASE_URL"):
+        Settings(_env_file=None, storage_backend="postgres")
+
+
+def test_pool_settings_reject_inverted_bounds():
+    with pytest.raises(ValueError, match="pool size"):
+        Settings(_env_file=None, database_pool_min=5, database_pool_max=2)
+
+
+async def test_not_started_storage_is_unavailable(idea_model):
+    repo = PostgresPlanRepository(dsn="postgresql://unused", min_size=1, max_size=1, timeout_s=1)
+    assert not await repo.ready()
+    with pytest.raises(StorageUnavailable):
+        await repo.get("tenant", "plan")
+
+
+async def test_memory_readiness_stays_compatible(client):
+    response = await client.get("/readyz")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ready"}
+
+
+async def test_postgres_integration(idea_model):
+    dsn = os.environ.get("TEST_DIRECTOR_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("Explicit disposable PostgreSQL test DSN required")
+    import asyncpg
+
+    settings = Settings(_env_file=None, env="test", storage_backend="postgres", database_url=dsn)
+    await migrate(settings)
+    await migrate(settings)
+    tenant = "test_" + uuid4().hex
+    other = tenant + "_other"
+    repo = PostgresPlanRepository(dsn=dsn, min_size=1, max_size=2, timeout_s=5)
+    second = PostgresPlanRepository(dsn=dsn, min_size=1, max_size=2, timeout_s=5)
+    try:
+        await repo.start()
+        assert await repo.ready()
+        plans = []
+        for version in ("v1", "v2"):
+            engine = PromptEngine(
+                llm=FakeLLMClient(), templates=PromptTemplates(version), registry=build_default_registry(),
+                settings=Settings(_env_file=None, env="test", prompt_version=version),
+            )
+            request = idea_model.model_copy(update={"target_model": "seedance-2.0"})
+            plan = await engine.create_plan(request)
+            plans.append(plan)
+            await repo.save(tenant, plan)
+            assert await repo.get(other, plan.id) is None
+            with pytest.raises(PlanConflict):
+                await repo.save(tenant, plan)
+        await repo.aclose()
+        await second.start()
+        for plan in plans:
+            restored = await second.get(tenant, plan.id)
+            assert restored == plan
+            assert await second.get(other, plan.id) is None
+        await second.save(other, plans[0])
+        assert await second.get(other, plans[0].id) == plans[0]
+    finally:
+        await repo.aclose()
+        await second.aclose()
+        conn = await asyncpg.connect(dsn)
+        try:
+            await conn.execute("DELETE FROM director.plans WHERE tenant_id IN ($1, $2)", tenant, other)
+        finally:
+            await conn.close()

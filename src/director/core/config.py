@@ -54,7 +54,11 @@ class Settings(BaseSettings):
     max_duration_seconds: int = Field(default=120, ge=4, le=120)
     max_shots: int = Field(default=12, ge=1, le=60)
 
-    storage_backend: Literal["memory"] = "memory"
+    storage_backend: Literal["memory", "postgres"] = "memory"
+    database_url: SecretStr | None = None
+    database_pool_min: int = Field(default=1, ge=1, le=50)
+    database_pool_max: int = Field(default=10, ge=1, le=100)
+    database_timeout_s: float = Field(default=5.0, gt=0, le=60, allow_inf_nan=False)
 
     # Articog gateway (dispatch comes in the next phase)
     gateway_base_url: str | None = None
@@ -83,6 +87,13 @@ class Settings(BaseSettings):
             raise ValueError("default duration must not exceed maximum duration")
         if self.asset_inspection and self.prompt_version != "v2":
             raise ValueError("Asset inspection requires V2 planning")
+        if self.database_pool_min > self.database_pool_max:
+            raise ValueError("Database minimum pool size exceeds maximum")
+        if self.storage_backend == "postgres":
+            if self.database_url is None or not self.database_url.get_secret_value().startswith(
+                ("postgresql://", "postgres://")
+            ):
+                raise ValueError("Postgres storage requires DIRECTOR_DATABASE_URL with a PostgreSQL DSN")
         _ = self.api_key_map  # validates the format
         if self.env in ("staging", "production"):
             if not self.api_key_map:
