@@ -22,3 +22,16 @@ Profiles are keyed by model ID and version. Registration rejects unsupported mod
 and duplicate versions. Seedance profiles record current internal compiler conventions only;
 they are not official provider guidance or measured performance claims. No capability
 changes, agent dependencies or extra LLM calls are introduced.
+
+## PR 3: opt-in V2 planning
+
+Set DIRECTOR_PROMPT_VERSION=v2 to activate the new two-call workflow. V1 remains the
+default. The strategist classifies content; deterministic context selection supplies one
+playbook, registered capabilities and the pinned model profile to the planner. Original
+request data is passed to both stages, without asset URLs. No vision inspection occurs.
+
+V2 creative fields are retained in stored plan subclasses and serialized through the
+existing PromptPlan contract. Recompile preserves original planning provenance. The
+legacy compiler is still used; V2 instructions therefore keep essential visible direction
+in the existing shot description and camera fields. Direct structured segment compilation,
+asset fidelity checks, prompt budgets and stronger recompile validation are PR 4 scope.

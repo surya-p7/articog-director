@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from director.core.config import Settings
-from director.domain.models import Brief
+from director.domain.models import Brief, CreativeBriefV2
 from director.engine.context import PipelineContext
 from director.engine.params import resolve_params
+from director.intelligence.context_builder import capability_context, request_context
 from director.llm.base import LLMClient, LLMRequest, generate_structured
 from director.prompts.templates import PromptTemplates
 
@@ -29,14 +30,22 @@ class UnderstandStage:
             "language": req.language,
             "assets": asset_dicts(ctx),
         }
+        schema = Brief
+        if self._templates.version == "v2":
+            schema = CreativeBriefV2
+            variables.update(
+                request_data=request_context(req),
+                capabilities=capability_context(ctx.spec),
+            )
         llm_request = LLMRequest(
             stage=self.name,
             system=self._templates.render("understand.system"),
             user=self._templates.render("understand.user", **variables),
-            schema=Brief,
+            schema=schema,
             temperature=0.4,
             max_tokens=2000,
-            context={"idea": req.idea, "platform": req.platform.value, "assets": asset_dicts(ctx)},
+            context={"idea": req.idea, "platform": req.platform.value, "assets": asset_dicts(ctx),
+                     "prompt_version": self._templates.version},
         )
         ctx.brief = await generate_structured(
             self._llm, llm_request, max_attempts=self._settings.llm_max_attempts

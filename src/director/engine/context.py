@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from director.domain.models import Brief, CompiledPrompt, IdeaRequest, ResolvedParams, Treatment
+from director.models.prompt_profile import ModelPromptProfile
 from director.models.spec import ModelSpec
 
 
@@ -14,6 +15,7 @@ class PipelineContext:
     request: IdeaRequest
     spec: ModelSpec
     params: ResolvedParams | None = None
+    prompt_profile: ModelPromptProfile | None = None
     brief: Brief | None = None
     treatment: Treatment | None = None
     prompts: list[CompiledPrompt] = field(default_factory=list)
