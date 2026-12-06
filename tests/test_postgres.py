@@ -1,10 +1,11 @@
+import asyncio
 import os
 from uuid import uuid4
 
 import pytest
 
 from director.core.config import Settings
-from director.core.errors import PlanConflict, StorageUnavailable
+from director.core.errors import IdempotencyConflict, IdempotencyPending, PlanConflict, StorageUnavailable
 from director.engine.engine import PromptEngine
 from director.llm.fake import FakeLLMClient
 from director.models.registry import build_default_registry
@@ -79,5 +80,56 @@ async def test_postgres_integration(idea_model):
         conn = await asyncpg.connect(dsn)
         try:
             await conn.execute("DELETE FROM director.plans WHERE tenant_id IN ($1, $2)", tenant, other)
+        finally:
+            await conn.close()
+
+
+async def test_postgres_idempotency_across_workers(idea_model):
+    dsn = os.environ.get("TEST_DIRECTOR_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("Explicit disposable PostgreSQL test DSN required")
+    import asyncpg
+
+    settings = Settings(_env_file=None, env="test", storage_backend="postgres", database_url=dsn)
+    await migrate(settings)
+    tenant = "test_" + uuid4().hex
+    key, fingerprint = "a" * 64, "b" * 64
+    first = PostgresPlanRepository(dsn=dsn, min_size=1, max_size=2, timeout_s=5)
+    second = PostgresPlanRepository(dsn=dsn, min_size=1, max_size=2, timeout_s=5)
+    try:
+        await first.start()
+        await second.start()
+
+        async def claim(repo):
+            try:
+                return await repo.reserve(tenant, key, fingerprint)
+            except IdempotencyPending:
+                return "pending"
+
+        results = await asyncio.gather(claim(first), claim(second))
+        assert results.count(None) == 1
+        assert results.count("pending") == 1
+        winner = first if results[0] is None else second
+        engine = PromptEngine(
+            llm=FakeLLMClient(), templates=PromptTemplates("v2"), registry=build_default_registry(),
+            settings=Settings(_env_file=None, env="test", prompt_version="v2"),
+        )
+        plan = await engine.create_plan(idea_model.model_copy(update={"target_model": "seedance-2.0"}))
+        await winner.complete(tenant, key, fingerprint, plan)
+        await first.aclose()
+        await first.start()
+        assert await first.reserve(tenant, key, fingerprint) == plan
+        assert await second.reserve(tenant, key, fingerprint) == plan
+        with pytest.raises(IdempotencyConflict):
+            await second.reserve(tenant, key, "c" * 64)
+        assert await second.reserve(tenant + "_other", key, fingerprint) is None
+        assert await second.get(tenant + "_other", plan.id) is None
+    finally:
+        await first.aclose()
+        await second.aclose()
+        conn = await asyncpg.connect(dsn)
+        try:
+            await conn.execute("DELETE FROM director.idempotency WHERE tenant_id IN ($1, $2)", tenant, tenant + "_other")
+            await conn.execute("DELETE FROM director.plans WHERE tenant_id = $1", tenant)
         finally:
             await conn.close()

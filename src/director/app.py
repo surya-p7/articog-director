@@ -44,7 +44,7 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
             CORSMiddleware,
             allow_origins=settings.cors_origin_list,
             allow_methods=["GET", "POST"],
-            allow_headers=["X-API-Key", "Content-Type", "X-Request-ID"],
+            allow_headers=["X-API-Key", "Content-Type", "X-Request-ID", "Idempotency-Key"],
         )
     register_exception_handlers(app)
 
