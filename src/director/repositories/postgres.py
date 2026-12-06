@@ -8,6 +8,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from director.core.errors import PlanConflict, StorageUnavailable
+from director.domain.execution import Attempt, AttemptStatus, valid_successor
 from director.domain.models import PromptPlan
 from director.domain.projects import GenerationJob, ProjectShot, VideoProject
 from director.repositories.admission import AdmissionLimits
@@ -82,6 +83,23 @@ INSERT_JOB = """
 INSERT INTO director.generation_jobs (tenant_id, job_id, project_id, shot_index, status, blocked_reason)
 VALUES ($1, $2, $3, $4, $5, $6)
 """
+INIT_REHEARSAL = """
+INSERT INTO director.rehearsal_attempts (tenant_id, job_id)
+SELECT tenant_id, job_id FROM director.generation_jobs
+WHERE tenant_id = $1 AND job_id = $2 AND status = 'blocked'
+ON CONFLICT (tenant_id, job_id) DO NOTHING
+"""
+GET_REHEARSAL = """
+SELECT job_id, status, revision, remote_id, artifact_id FROM director.rehearsal_attempts
+WHERE tenant_id = $1 AND job_id = $2
+"""
+CAS_REHEARSAL = """
+UPDATE director.rehearsal_attempts
+SET status = $7, revision = $8, remote_id = $9, artifact_id = $10, updated_at = now()
+WHERE tenant_id = $1 AND job_id = $2 AND status = $3 AND revision = $4
+AND remote_id IS NOT DISTINCT FROM $5 AND artifact_id IS NOT DISTINCT FROM $6
+RETURNING job_id
+"""
 READINESS_QUERY = "SELECT plan_id FROM director.plans WHERE tenant_id = $1 AND plan_id = $2 LIMIT 1"
 
 
@@ -132,6 +150,7 @@ class PostgresPlanRepository:
                 await conn.fetchrow(COUNT_ACTIVE, "")
                 await conn.fetchrow(GET_PROJECT, "", "")
                 await conn.fetch(GET_PROJECT_SHOTS, "", "")
+                await conn.fetchrow(GET_REHEARSAL, "", "")
                 return True
         except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
             return False
@@ -306,3 +325,50 @@ class PostgresPlanRepository:
                 return await self._read_project(conn, tenant_id, project_id)
         except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError, ValidationError):
             raise StorageUnavailable("Could not retrieve the project.") from None
+
+    @staticmethod
+    def _read_attempt(row: Any) -> Attempt | None:
+        if row is None:
+            return None
+        return Attempt(
+            job_id=row["job_id"], status=AttemptStatus(row["status"]), revision=row["revision"],
+            remote_id=row["remote_id"], artifact_id=row["artifact_id"],
+        )
+
+    async def init_rehearsal_attempt(self, tenant_id: str, job_id: str) -> Attempt | None:
+        import asyncpg
+
+        pool = self._require_pool()
+        try:
+            async with pool.acquire(timeout=self._timeout) as conn:
+                async with conn.transaction(isolation="read_committed"):
+                    await conn.execute(INIT_REHEARSAL, tenant_id, job_id)
+                    return self._read_attempt(await conn.fetchrow(GET_REHEARSAL, tenant_id, job_id))
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError, ValueError):
+            raise StorageUnavailable("Could not initialize rehearsal attempt.") from None
+
+    async def get_rehearsal_attempt(self, tenant_id: str, job_id: str) -> Attempt | None:
+        import asyncpg
+
+        pool = self._require_pool()
+        try:
+            async with pool.acquire(timeout=self._timeout) as conn:
+                return self._read_attempt(await conn.fetchrow(GET_REHEARSAL, tenant_id, job_id))
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError, ValueError):
+            raise StorageUnavailable("Could not read rehearsal attempt.") from None
+
+    async def cas_rehearsal_attempt(self, tenant_id: str, previous: Attempt, updated: Attempt) -> bool:
+        import asyncpg
+
+        if not valid_successor(previous, updated):
+            return False
+        pool = self._require_pool()
+        try:
+            async with pool.acquire(timeout=self._timeout) as conn:
+                return await conn.fetchval(
+                    CAS_REHEARSAL, tenant_id, previous.job_id, previous.status.value, previous.revision,
+                    previous.remote_id, previous.artifact_id, updated.status.value, updated.revision,
+                    updated.remote_id, updated.artifact_id,
+                ) is not None
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError):
+            raise StorageUnavailable("Could not update rehearsal attempt.") from None

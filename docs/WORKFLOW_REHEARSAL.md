@@ -43,3 +43,21 @@ contracts as specified in PROVIDER_CONTRACT_AUDIT.md. Then run approved staging
 tests for duplicate requests, lost receipts, billing, terminal states and asset
 ownership. The simulator's state names are internal proposals, not Gateway wire
 status names.
+
+## PR 19: durable rehearsal journal
+
+The internal repository can now initialize, read and compare-and-swap a rehearsal
+attempt for an existing tenant-owned blocked job. A separate rehearsal_attempts
+table records revision, state and synthetic identifiers; the production job table
+is unchanged. Initialization cannot reset an existing attempt. Conditional updates
+match the entire previous state and reject invalid transitions. The existing CLI
+still uses its process-local simulator; database integration tests exercise the new
+repository across two pools and restart, including uncertain-state fencing.
+
+Apply schema 5 with old workers stopped. In production grant SELECT only for
+readiness; do not grant INSERT/UPDATE on this rehearsal-only table. A disposable
+integration-test database uses its test role. No HTTP endpoint, live worker,
+real receipt, asset fetch or Gateway call is introduced. Delete rehearsal rows
+before deleting their parent jobs during an authorized retention operation.
+The table is not a final live attempt schema or billing ledger. Gateway source,
+service identity, credit authorization and reconciliation semantics remain prerequisites.

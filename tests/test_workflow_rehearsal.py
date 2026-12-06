@@ -3,7 +3,13 @@ import asyncio
 import pytest
 
 from director.domain.execution import Attempt, AttemptStatus
-from director.evaluation.workflow_rehearsal import Journal, SimulatedGateway, recover_stopped_worker, run, step
+from director.evaluation.workflow_rehearsal import (
+    Journal,
+    SimulatedGateway,
+    recover_stopped_worker,
+    run,
+    step,
+)
 
 
 @pytest.mark.parametrize(("scenario", "first_state"), [

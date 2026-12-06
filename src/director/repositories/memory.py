@@ -4,6 +4,7 @@ from time import monotonic
 from uuid import uuid4
 
 from director.core.errors import NotFound, PlanConflict, StorageUnavailable
+from director.domain.execution import Attempt, valid_successor
 from director.domain.models import PromptPlan
 from director.domain.projects import VideoProject
 from director.repositories.admission import AdmissionLimits
@@ -20,6 +21,7 @@ class InMemoryPlanRepository:
         self._active: dict[str, str] = {}
         self._projects: dict[tuple[str, str], VideoProject] = {}
         self._project_by_plan: dict[tuple[str, str], str] = {}
+        self._rehearsal_attempts: dict[tuple[str, str], Attempt] = {}
 
     async def start(self) -> None:
         pass
@@ -104,3 +106,21 @@ class InMemoryPlanRepository:
     async def get_project(self, tenant_id: str, project_id: str) -> VideoProject | None:
         project = self._projects.get((tenant_id, project_id))
         return project.model_copy(deep=True) if project else None
+
+    async def init_rehearsal_attempt(self, tenant_id: str, job_id: str) -> Attempt | None:
+        if not any(
+            owner == tenant_id and any(shot.job.id == job_id for shot in project.shots)
+            for (owner, _), project in self._projects.items()
+        ):
+            return None
+        return self._rehearsal_attempts.setdefault((tenant_id, job_id), Attempt(job_id))
+
+    async def get_rehearsal_attempt(self, tenant_id: str, job_id: str) -> Attempt | None:
+        return self._rehearsal_attempts.get((tenant_id, job_id))
+
+    async def cas_rehearsal_attempt(self, tenant_id: str, previous: Attempt, updated: Attempt) -> bool:
+        slot = (tenant_id, previous.job_id)
+        if not valid_successor(previous, updated) or self._rehearsal_attempts.get(slot) != previous:
+            return False
+        self._rehearsal_attempts[slot] = updated
+        return True
