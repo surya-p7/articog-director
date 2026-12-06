@@ -20,6 +20,7 @@ _SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _STATIC_ROUTES = frozenset(route for route in ROUTES if "{" not in route)
 _PLAN_ROUTE = re.compile(r"/v1/plans/[^/]+")
 _RECOMPILE_ROUTE = re.compile(r"/v1/plans/[^/]+/recompile")
+_KEYFRAME_ROUTE = re.compile(r"/v1/plans/[^/]+/keyframes")
 _PROJECT_ROUTE = re.compile(r"/v1/projects/[^/]+")
 
 
@@ -30,6 +31,8 @@ def metric_route(path: str) -> str:
         return "/v1/plans/{plan_id}"
     if _RECOMPILE_ROUTE.fullmatch(path):
         return "/v1/plans/{plan_id}/recompile"
+    if _KEYFRAME_ROUTE.fullmatch(path):
+        return "/v1/plans/{plan_id}/keyframes"
     if _PROJECT_ROUTE.fullmatch(path):
         return "/v1/projects/{project_id}"
     return "other"

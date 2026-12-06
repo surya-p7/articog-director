@@ -8,8 +8,10 @@ from collections.abc import Awaitable, Callable
 
 from director.core.errors import DomainError, InvalidIdempotencyKey, NotFound
 from director.core.metrics import current_metrics
+from director.domain.keyframes import KeyframePlan
 from director.domain.models import IdeaRequest, PromptPlan
 from director.engine.engine import PromptEngine
+from director.engine.keyframes import build_keyframe_plan
 from director.repositories.admission import AdmissionLimits
 from director.repositories.base import PlanRepository
 
@@ -96,6 +98,9 @@ class PlanService:
         if plan is None:
             raise NotFound(f"Plan '{plan_id}' not found.")
         return plan
+
+    async def keyframes(self, tenant_id: str, plan_id: str) -> KeyframePlan:
+        return build_keyframe_plan(await self.get(tenant_id, plan_id))
 
     async def recompile(
         self, tenant_id: str, plan_id: str, target_model: str, *, idempotency_key: str | None = None
