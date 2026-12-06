@@ -100,7 +100,7 @@ class PlanStage:
             return draft
 
         draft = await generate_structured(
-            self._llm, llm_request, max_attempts=self._settings.llm_max_attempts, post=check
+            self._llm, llm_request, max_attempts=self._settings.llm_max_attempts, post=check, budget=ctx.budget
         )
         ctx.treatment = _to_treatment(draft)
 

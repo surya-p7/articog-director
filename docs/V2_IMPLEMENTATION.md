@@ -50,3 +50,19 @@ not a live provider API. Recompile rejects incompatible timeline lengths without
 V1 compilation retains its legacy degradation policy. Brief-level must_include requirements
 are assigned to shots by the planner; semantic completeness is not proven by deterministic
 checks. Real generation evaluation and the creative critic remain pending.
+
+## PR 5: bounded quality review and execution budgets
+
+V2 quality review is opt-in: DIRECTOR_QUALITY_REVIEW=off (default), auto (asset requests,
+four or more shots, or compiler warnings), or always. A critic reviews the compiled prompts
+against original intent; at most one batch of three shot patches is permitted, then compilation
+and one final review. Repairs cannot change duration, bindings, indices, continuity, constraints,
+or audio fields. Failed review/repair stops the plan rather than returning an accepted label.
+No new generation calls or agent framework. Critic acceptance is a model opinion, not actual
+video quality. Asset inspection is deferred pending secure asset retrieval and multimodal support.
+
+A per-request deadline (default 180s) and shared logical LLM call/output-allowance budgets
+(default 12 calls/48000 requested output tokens) apply to V1 and V2 planning including schema
+retries. V2 metadata records logical calls by stage and requested output allowances, not actual
+billed tokens, input tokens, SDK transport retries or financial cost. Recompile uses zero LLM
+calls and marks quality not reassessed. No paid evaluations were performed.

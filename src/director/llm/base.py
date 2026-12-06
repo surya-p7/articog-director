@@ -14,6 +14,7 @@ from typing import Any, Protocol, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from director.core.errors import LLMOutputInvalid, LLMOutputRetryable
+from director.llm.budget import CallBudget
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -57,6 +58,7 @@ async def generate_structured(
     *,
     max_attempts: int = 3,
     post: Callable[[T], T] | None = None,
+    budget: CallBudget | None = None,
 ) -> T:
     """Call the model, validate into `request.schema`, then run `post` (domain checks).
 
@@ -76,6 +78,8 @@ async def generate_structured(
                     "Return the complete corrected JSON object."
                 ),
             )
+        if budget is not None:
+            budget.reserve(current.stage, current.max_tokens)
         try:
             raw = await client.complete_json(current)
         except LLMOutputRetryable:
