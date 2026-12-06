@@ -30,3 +30,6 @@ LLM or Gateway calls occur.
 Next: verify actual Gateway repository, then design authorized state transitions and
 durable worker claiming/reconciliation. Do not change blocked jobs into queued jobs
 until that contract has been implemented and tested.
+
+PR 18 adds a separate [offline lifecycle rehearsal](WORKFLOW_REHEARSAL.md). The persisted
+project and job models remain unchanged and blocked; no production execution is enabled.
