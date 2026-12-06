@@ -88,8 +88,11 @@ shot 1, music 0.25, narration 1. Music fades are measured in seconds relative
 to the full project timeline, not the shorter source track's end. Their combined
 duration may not exceed the project runtime.
 
-Optional ducking compresses the music according to the post-gain narration signal
-using a fixed threshold, ratio, attack and release. It requires both tracks and
+Optional ducking attenuates music according to the post-gain narration RMS in
+20 ms PCM blocks, with a fixed threshold, ratio, attack and release and
+interpolated per-frame gain. During silence the envelope recovers toward unity.
+PR 28 replaces the FFmpeg sidechain graph after CI found music missing after
+narration ended; the original decoded-output regression remains required. It requires both tracks and
 positive narration gain. It is not speech detection and does not duck shot audio.
 Tracks are summed without automatic gain normalization, with a lookahead limiter
 and delay compensation before the single AAC encode. The limiter is not LUFS
