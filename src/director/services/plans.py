@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from director.core.errors import DomainError, InvalidIdempotencyKey, NotFound
 from director.core.metrics import current_metrics
 from director.domain.keyframes import KeyframePlan
-from director.domain.models import IdeaRequest, PromptPlan
+from director.domain.models import IdeaRequest, PromptPlan, ShotPatch
 from director.engine.engine import PromptEngine
 from director.engine.keyframes import build_keyframe_plan
 from director.repositories.admission import AdmissionLimits
@@ -111,4 +111,17 @@ class PlanService:
 
         return await self._execute(
             tenant_id, idempotency_key, "recompile", {"plan_id": plan_id, "target_model": target_model}, produce,
+        )
+
+
+    async def revise_shot(
+        self, tenant_id: str, plan_id: str, patch: ShotPatch, *, idempotency_key: str | None = None
+    ) -> PromptPlan:
+        async def produce() -> PromptPlan:
+            source = await self.get(tenant_id, plan_id)
+            return await self._engine.revise_shot(source, patch)
+
+        return await self._execute(
+            tenant_id, idempotency_key, "revise_shot", {"plan_id": plan_id, "patch": patch.model_dump(mode="json")},
+            produce,
         )
