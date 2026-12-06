@@ -68,3 +68,27 @@ only consistency with the supplied manifest, not actual provider acceptance.
 
 Director's current payload checks are internal only. Neither Gateway source nor live integration
 was accessible for this audit. No credentials or production endpoints have been probed.
+
+
+## PR 16: legacy transport safety before integration
+
+The existing HttpGatewayClient remains unwired. Its legacy endpoint conventions and
+bearer credential are not evidence of verified tenant-aware service authentication.
+The transport now rejects unsafe path segments, does not follow redirects, has a total
+request deadline, and bounds uncompressed JSON response buffering. It sanitizes upstream
+errors and never automatically retries a POST. Once a submission reaches the transport,
+HTTP errors, timeouts and malformed receipts are treated conservatively as
+gateway_outcome_unknown; do not resubmit on that error. Caller cancellation can also
+leave an uncertain outcome. Injected HTTP clients are caller-owned and must not be
+configured with automatic submission retries.
+
+Before wiring this into a worker, inspect the actual Gateway repository and agree on:
+- Trusted service identity plus authenticated end-user/tenant and credit ownership.
+- Idempotency key scope, duplicate responses and lookup by stable operation identity.
+- Explicit submission error guarantees (definitely not accepted versus uncertain).
+- Authoritative job status/result schema, polling limits and cancellation semantics.
+- Asset authorization, signed URL lifetime, refunds and callback authentication.
+
+These are integration requirements, not assumed Gateway behavior. Do not enable dispatch
+until reviewed and tested against a pinned Gateway revision. No schema changes, new
+network routes, live calls or service-auth assumptions are introduced by PR 16.
