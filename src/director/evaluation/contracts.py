@@ -12,7 +12,15 @@ from typing import Any
 from pydantic import Field
 
 from director.domain.enums import AssetUsage, GenerationMode
-from director.domain.models import Asset, AssetBinding, ResolvedParams, ShotV2, StrictBase, StyleBible, Treatment
+from director.domain.models import (
+    Asset,
+    AssetBinding,
+    ResolvedParams,
+    ShotV2,
+    StrictBase,
+    StyleBible,
+    Treatment,
+)
 from director.models.compilers.base import CompileContext
 from director.models.registry import ModelRegistry, build_default_registry
 
