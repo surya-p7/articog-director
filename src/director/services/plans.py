@@ -14,7 +14,7 @@ class PlanService:
         self._engine, self._repo = engine, repo
 
     async def create(self, tenant_id: str, request: IdeaRequest) -> PromptPlan:
-        plan = await self._engine.create_plan(request)
+        plan = await self._engine.create_plan(request, tenant_id=tenant_id)
         await self._repo.save(tenant_id, plan)
         return plan
 

@@ -31,6 +31,15 @@ class ProviderUsage:
 
 
 @dataclass(frozen=True)
+class ImageInput:
+    """Normalized in-memory image. Never use an untrusted URL as a vision input."""
+
+    asset_id: str
+    media_type: str
+    data: bytes = field(repr=False)
+
+
+@dataclass(frozen=True)
 class LLMRequest:
     stage: str
     system: str
@@ -42,6 +51,7 @@ class LLMRequest:
     # observability tooling use it.
     context: dict[str, Any] = field(default_factory=dict)
     usage_callback: Callable[[ProviderUsage], None] | None = None
+    images: tuple[ImageInput, ...] = field(default=(), repr=False)
 
 
 class LLMClient(Protocol):

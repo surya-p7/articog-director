@@ -4,19 +4,22 @@ from __future__ import annotations
 from typing import Any
 
 from director.domain.creative import ContentType
-from director.domain.models import IdeaRequest
+from director.domain.models import AssetObservation, IdeaRequest
 from director.intelligence.creative_profiles import PLAYBOOKS
 from director.models.prompt_profile import ModelPromptProfile
 from director.models.spec import ModelSpec
 
 
-def request_context(request: IdeaRequest) -> dict[str, Any]:
+def request_context(request: IdeaRequest, observations: list[AssetObservation] | None = None) -> dict[str, Any]:
     # Do not send signed URLs or pretend to inspect pixels.
-    return request.model_dump(mode="json", exclude={"assets"}) | {
+    data = request.model_dump(mode="json", exclude={"assets"}) | {
         "assets": [
             asset.model_dump(mode="json", exclude={"url"}) for asset in request.assets
         ]
     }
+    if observations:
+        data["visual_observations"] = [o.model_dump(mode="json") for o in observations]
+    return data
 
 
 def capability_context(spec: ModelSpec) -> dict[str, Any]:

@@ -34,7 +34,7 @@ class UnderstandStage:
         if self._templates.version == "v2":
             schema = CreativeBriefV2
             variables.update(
-                request_data=request_context(req),
+                request_data=request_context(req, ctx.asset_observations),
                 capabilities=capability_context(ctx.spec),
             )
         llm_request = LLMRequest(

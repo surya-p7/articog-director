@@ -305,12 +305,25 @@ class LLMExecutionReport(Base):
     calls_by_stage: dict[str, int] = Field(default_factory=dict)
 
 
+class AssetObservation(StrictBase):
+    asset_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,40}$")
+    visible_subject: str = Field(min_length=1, max_length=500)
+    appearance: list[str] = Field(default_factory=list, max_length=8)
+    identity_details: list[str] = Field(default_factory=list, max_length=8)
+    uncertainties: list[str] = Field(default_factory=list, max_length=8)
+
+
+class AssetInspectionDraft(StrictBase):
+    observations: list[AssetObservation] = Field(min_length=1, max_length=4)
+
+
 class PlanMetaV2(PlanMeta):
     planning_model_id: str
     model_profile_version: str
     creative_playbook: str
     quality: QualityReport | None = None
     llm_execution: LLMExecutionReport | None = None
+    asset_observations: list[AssetObservation] = Field(default_factory=list)
 
 
 class PromptPlan(Base):
