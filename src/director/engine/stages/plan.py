@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from math import ceil
 
 from director.core.config import Settings
@@ -85,6 +86,17 @@ class PlanStage:
             unknown = {i for s in shots for i in s.asset_ids} - known
             if unknown:
                 raise ValueError("Unknown asset ids; use only the asset ids supplied in the request.")
+            if isinstance(draft, TreatmentDraftV2):
+                if any(ch.asset_id is not None and ch.asset_id not in known for ch in draft.characters):
+                    raise ValueError("Character asset ids must refer to supplied assets.")
+                for shot in shots:
+                    tokens = set(re.findall(r"\[\[asset:([A-Za-z0-9_-]+)\]\]", shot.description))
+                    if not tokens <= set(shot.asset_ids):
+                        raise ValueError("Every description asset token must have a matching shot asset id.")
+                    if not params.generate_audio and (shot.audio or shot.voiceover):
+                        raise ValueError("Audio is disabled; remove shot audio and voiceover.")
+                if not params.generate_audio and draft.style.audio_direction:
+                    raise ValueError("Audio is disabled; remove global audio direction.")
             return draft
 
         draft = await generate_structured(

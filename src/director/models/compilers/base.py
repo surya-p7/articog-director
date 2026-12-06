@@ -12,15 +12,20 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from director.domain.enums import AssetUsage, GenerationMode
+from director.core.errors import PlanInvalid
+from director.domain.enums import AssetKind, AssetRole, AssetUsage, GenerationMode
 from director.domain.models import (
     Asset,
     AssetBinding,
+    Brief,
     CompiledPrompt,
+    CreativeBriefV2,
     ResolvedParams,
     Shot,
+    ShotV2,
     Treatment,
 )
+from director.models.compilers.segments import PromptSegment, fit_segments
 from director.models.spec import ModelSpec
 
 ASSET_TOKEN = re.compile(r"\[\[asset:([A-Za-z0-9_-]+)\]\]")
@@ -32,6 +37,7 @@ class CompileContext:
     params: ResolvedParams
     treatment: Treatment
     assets: Mapping[str, Asset]
+    brief: Brief | None = None
 
 
 @dataclass(frozen=True)
@@ -44,11 +50,20 @@ class ModeSelection:
 class BaseVideoCompiler(ABC):
     def compile_shot(self, shot: Shot, ctx: CompileContext) -> CompiledPrompt:
         warnings: list[str] = []
-        selection = self.select_mode(shot, ctx, warnings)
-        duration = self._clamp_duration(shot, ctx.spec, warnings)
-        prompt = self.render_prompt(shot, ctx, selection)
-        prompt = self._fit_length(prompt, ctx.spec, shot, warnings)
+        if isinstance(shot, ShotV2):
+            selection = self.select_mode_v2(shot, ctx, warnings)
+            duration = shot.duration_seconds
+            if not ctx.spec.min_duration <= duration <= ctx.spec.max_duration:
+                raise PlanInvalid("Shot duration is incompatible with the target model; replan required.")
+            prompt = self.render_v2(shot, ctx, selection, warnings)
+        else:
+            selection = self.select_mode(shot, ctx, warnings)
+            duration = self._clamp_duration(shot, ctx.spec, warnings)
+            prompt = self.render_prompt(shot, ctx, selection)
+            prompt = self._fit_length(prompt, ctx.spec, shot, warnings)
         payload = self.build_payload(prompt=prompt, duration=duration, ctx=ctx, selection=selection)
+        if isinstance(shot, ShotV2):
+            self.validate_payload(payload, prompt, duration, ctx, selection)
         return CompiledPrompt(
             shot_index=shot.index,
             model_id=ctx.spec.id,
@@ -59,6 +74,131 @@ class BaseVideoCompiler(ABC):
             duration_seconds=duration,
             warnings=warnings,
         )
+
+    def select_mode_v2(self, shot: ShotV2, ctx: CompileContext, warnings: list[str]) -> ModeSelection:
+        spec = ctx.spec
+        for binding in shot.bindings:
+            if binding.asset_id not in ctx.assets or ctx.assets[binding.asset_id].kind != AssetKind.IMAGE:
+                raise PlanInvalid("Shot binding must reference a supplied image.")
+        first = [b for b in shot.bindings if b.usage == AssetUsage.FIRST_FRAME]
+        last = [b for b in shot.bindings if b.usage == AssetUsage.LAST_FRAME]
+        refs = [b for b in shot.bindings if b.usage == AssetUsage.REFERENCE]
+        if len(first) > 1 or len(last) > 1 or len({b.asset_id for b in shot.bindings}) != len(shot.bindings):
+            raise PlanInvalid("Duplicate or ambiguous shot image bindings.")
+        required_roles = {AssetRole.PRODUCT, AssetRole.CHARACTER, AssetRole.LOGO}
+        required = [b for b in refs if ctx.assets[b.asset_id].role in required_roles]
+        optional = [b for b in refs if b not in required]
+        if last:
+            if not first or GenerationMode.FIRST_LAST_FRAME not in spec.endpoints:
+                raise PlanInvalid("Last-frame conditioning requires a compatible first frame and model.")
+            mode, used = GenerationMode.FIRST_LAST_FRAME, first + last
+        elif first:
+            if GenerationMode.IMAGE_TO_VIDEO not in spec.endpoints:
+                raise PlanInvalid("Target model cannot honor the first-frame binding.")
+            mode, used = GenerationMode.IMAGE_TO_VIDEO, first
+        elif refs and GenerationMode.REFERENCE_TO_VIDEO in spec.endpoints and spec.max_reference_images > 0:
+            mode = GenerationMode.REFERENCE_TO_VIDEO
+            if len(required) > spec.max_reference_images:
+                raise PlanInvalid("Required image references exceed the model reference limit.")
+            used = (required + optional)[:spec.max_reference_images]
+        else:
+            mode, used = GenerationMode.TEXT_TO_VIDEO, []
+        if mode not in spec.endpoints:
+            raise PlanInvalid("No compatible generation mode is registered.")
+        dropped = [b for b in shot.bindings if b not in used]
+        if any(b in required for b in dropped):
+            raise PlanInvalid("Target model cannot preserve required product, character or logo conditioning.")
+        if dropped:
+            warnings.append("Optional image references were dropped; only text descriptions remain.")
+        return ModeSelection(mode=mode, used=used, dropped=dropped)
+
+    def render_v2(
+        self, shot: ShotV2, ctx: CompileContext, sel: ModeSelection, warnings: list[str]
+    ) -> str:
+        style = ctx.treatment.style
+        tags = (
+            {b.asset_id: f"@Image{i}" for i, b in enumerate(sel.used, 1)}
+            if sel.mode == GenerationMode.REFERENCE_TO_VIDEO else {}
+        )
+        bound = {b.asset_id for b in shot.bindings}
+        segments: list[PromptSegment] = []
+
+        def add(text: str | None, *, required: bool = False, priority: int = 0) -> None:
+            if not text:
+                return
+
+            def substitute(match: re.Match[str]) -> str:
+                asset_id = match.group(1)
+                if asset_id not in ctx.assets or asset_id not in bound:
+                    raise PlanInvalid("Prompt contains an unknown or unbound asset token.")
+                asset = ctx.assets[asset_id]
+                return tags.get(asset_id, asset.label or asset.role.value)
+
+            resolved = ASSET_TOKEN.sub(substitute, text)
+            if "[[asset:" in resolved:
+                raise PlanInvalid("Prompt contains a malformed asset token.")
+            segments.append(PromptSegment(resolved, required, priority))
+
+        for note in self.mode_notes(sel, ctx, tags):
+            add(note, required=True)
+        add(shot.description, required=True)
+        if shot.motion:
+            add(f"Action: {shot.motion.primary_action}", required=True)
+            if shot.motion.environment_motion:
+                add(f"Environment motion: {shot.motion.environment_motion}", priority=70)
+        if shot.temporal_direction:
+            t = shot.temporal_direction
+            add(f"Opening: {t.opening}. Progression: {t.progression}. Ending: {t.ending}.", required=True)
+        add(f"Camera: {shot.camera}", required=True)
+        if shot.composition:
+            values = [shot.composition.framing, shot.composition.angle, shot.composition.subject_placement]
+            if any(values):
+                add("Composition: " + ", ".join(v for v in values if v), priority=80)
+        if shot.continuity:
+            for label, state in (("Incoming state", shot.continuity.incoming_state),
+                                 ("Outgoing state", shot.continuity.outgoing_state)):
+                if state:
+                    add(f"{label}: {state}", required=True)
+        for ch in ctx.treatment.characters:
+            if ch.asset_id in bound or re.search(r"\b" + re.escape(ch.name) + r"\b", shot.description, re.I):
+                tag = f" ({tags[ch.asset_id]})" if ch.asset_id in tags else ""
+                add(f"Character {ch.name}{tag}: {ch.description}", required=True)
+        if isinstance(ctx.brief, CreativeBriefV2):
+            for instruction in ctx.brief.must_avoid:
+                add(f"Avoid: {instruction}", required=True)
+            for constraint in ctx.brief.identity_constraints:
+                add(f"Identity where applicable: {constraint.instruction}", required=constraint.required, priority=90)
+        for constraint in shot.constraints:
+            add(f"Constraint: {constraint.instruction}", required=constraint.required, priority=90)
+        add(style.visual_style, priority=80)
+        lighting = shot.lighting or style.lighting
+        if lighting:
+            add(f"Lighting: {lighting}", priority=70)
+        if style.color_palette:
+            add("Color palette: " + ", ".join(style.color_palette), priority=50)
+        if ctx.params.generate_audio and ctx.spec.supports_audio:
+            audio = shot.audio or style.audio_direction
+            if audio:
+                add(f"Audio: {audio}", priority=70)
+            if shot.voiceover:
+                add(f'Voiceover: "{shot.voiceover}"', required=True)
+        for binding in sel.dropped:
+            asset = ctx.assets[binding.asset_id]
+            if asset.description:
+                add(f"Visual reference: {asset.label or asset.role.value}: {asset.description}", priority=30)
+        for note in self.style_notes(ctx):
+            add(note, priority=20)
+        return fit_segments(segments, ctx.spec.max_prompt_chars, warnings)
+
+    def validate_payload(
+        self, payload: dict[str, Any], prompt: str, duration: int, ctx: CompileContext, selection: ModeSelection
+    ) -> None:
+        if not prompt or len(prompt) > ctx.spec.max_prompt_chars:
+            raise PlanInvalid("Compiled prompt is empty or exceeds the registered limit.")
+        if selection.mode not in ctx.spec.endpoints:
+            raise PlanInvalid("Compiled mode is not supported.")
+        if ctx.params.aspect_ratio not in ctx.spec.aspect_ratios or ctx.params.resolution not in ctx.spec.resolutions:
+            raise PlanInvalid("Compiled parameters are incompatible with target model.")
 
     # ---------------------------------------------------------------- mode
     def select_mode(self, shot: Shot, ctx: CompileContext, warnings: list[str]) -> ModeSelection:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from director.core.errors import PlanInvalid
+from director.domain.models import TreatmentV2
 from director.engine.context import PipelineContext
 from director.models.compilers.base import CompileContext
 from director.models.registry import ModelRegistry
@@ -21,5 +23,9 @@ class CompileStage:
             params=ctx.params,
             treatment=ctx.treatment,
             assets={a.id: a for a in ctx.request.assets},
+            brief=ctx.brief,
         )
         ctx.prompts = [compiler.compile_shot(shot, cctx) for shot in ctx.treatment.all_shots]
+        if isinstance(ctx.treatment, TreatmentV2):
+            if sum(p.duration_seconds for p in ctx.prompts) != ctx.params.duration_seconds:
+                raise PlanInvalid("Compiled timeline does not match the resolved runtime; replan required.")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from director.core.config import Settings
+from director.core.errors import PlanInvalid
 from director.domain.models import CreativeBriefV2, IdeaRequest, PlanMeta, PlanMetaV2, PromptPlan
 from director.engine.context import PipelineContext
 from director.engine.params import resolve_params
@@ -77,6 +78,11 @@ class PromptEngine:
             max_duration=self._settings.max_duration_seconds,
             warnings=warnings,
         )
+        if params.duration_seconds != plan.params.duration_seconds or any(
+            not spec.min_duration <= shot.duration_seconds <= spec.max_duration
+            for shot in plan.treatment.all_shots
+        ) or sum(shot.duration_seconds for shot in plan.treatment.all_shots) != params.duration_seconds:
+            raise PlanInvalid("Target model cannot preserve the planned timeline; replan required.")
         ctx = PipelineContext(
             request=request,
             spec=spec,

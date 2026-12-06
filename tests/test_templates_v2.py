@@ -27,11 +27,11 @@ def engine(llm, version):
 async def test_v2_context_and_stored_ir(idea_model):
     llm = RecordingLLM()
     e = engine(llm, "v2")
-    plan = await e.create_plan(idea_model)
+    plan = await e.create_plan(idea_model.model_copy(update={"target_model": "seedance-2.0"}))
     assert len(llm.requests) == 2
     assert idea_model.idea in llm.requests[1].user
     assert "product_commercial" in llm.requests[1].user
-    assert "Current compiler directs animation" in llm.requests[1].user
+    assert "Current compiler maps ordered reference images" in llm.requests[1].user
     assert "files.articog.in" not in llm.requests[1].user
     assert isinstance(plan.brief, CreativeBriefV2)
     assert isinstance(plan.treatment, TreatmentV2)
@@ -42,7 +42,7 @@ async def test_v2_context_and_stored_ir(idea_model):
     child = await e.recompile(plan, "seedance-2.0")
     assert len(llm.requests) == 2
     assert child.treatment == plan.treatment
-    assert child.meta.planning_model_id == "seedance-2.5"
+    assert child.meta.planning_model_id == "seedance-2.0"
 
 
 async def test_v1_serialization_remains_legacy(idea_model):
@@ -55,7 +55,7 @@ async def test_v1_serialization_remains_legacy(idea_model):
 
 async def test_v2_audio_disabled(idea_model):
     llm = RecordingLLM()
-    request = idea_model.model_copy(update={"generate_audio": False})
+    request = idea_model.model_copy(update={"generate_audio": False, "target_model": "seedance-2.0"})
     plan = await engine(llm, "v2").create_plan(request)
     assert all(s.audio is None and s.voiceover is None for s in plan.treatment.all_shots)
     assert all(not p.gateway_payload["generate_audio"] for p in plan.prompts)
