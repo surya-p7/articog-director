@@ -1,3 +1,4 @@
+import asyncio
 import shutil
 import subprocess
 
@@ -23,13 +24,13 @@ async def revision(settings, tmp_path):
     project = await c.projects.create("acme", source.id)
     child_project = await c.projects.create("acme", child.id)
     for shot in project.shots:
-        subprocess.run([
+        await asyncio.to_thread(subprocess.run, [
             "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
             f"color=red:s=160x120:r=24:d={shot.duration_seconds}",
             "-c:v", "libx264", "-threads", "2", "-pix_fmt", "yuv420p",
             str(tmp_path / f"shot_{shot.shot_index:03d}.mp4"),
         ], check=True, timeout=30)
-    inventory = record_inventory(source, project, tmp_path)
+    inventory = await asyncio.to_thread(record_inventory, source, project, tmp_path)
     return source, project, child, child_project, inventory
 
 

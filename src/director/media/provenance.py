@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
+from director.core.errors import DomainError
 from director.domain.models import PlanMetaV2, PromptPlan, StrictBase, TreatmentV2
 from director.domain.projects import VideoProject
 from director.media.assembly import (
@@ -252,7 +253,7 @@ def main() -> None:
             )
         with args.output.open("x", encoding="utf-8") as output:
             json.dump(result, output, indent=2, allow_nan=False)
-    except (AssemblyError, ValueError, OSError):
+    except (AssemblyError, DomainError, ValueError, OSError):
         parser.exit(1, "Local clip inventory failed; check trusted plan, project, clips and output.\n")
 
 
