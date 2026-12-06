@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+from math import ceil
+
+from director.core.config import Settings
+from director.domain.models import Scene, Shot, Treatment, TreatmentDraft
+from director.engine.context import PipelineContext
+from director.engine.durations import fit_durations
+from director.engine.stages.understand import asset_dicts
+from director.llm.base import LLMClient, LLMRequest, generate_structured
+from director.prompts.templates import PromptTemplates
+
+
+class PlanStage:
+    """Brief -> shot-by-shot treatment. Duration arithmetic is enforced in code, not trusted to the LLM."""
+
+    name = "plan"
+
+    def __init__(self, llm: LLMClient, templates: PromptTemplates, settings: Settings) -> None:
+        self._llm, self._templates, self._settings = llm, templates, settings
+
+    async def run(self, ctx: PipelineContext) -> None:
+        assert ctx.brief is not None and ctx.params is not None
+        spec, params, req = ctx.spec, ctx.params, ctx.request
+        total = params.duration_seconds
+        lo, hi = spec.min_duration, spec.max_duration
+        min_shots = max(1, ceil(total / hi))
+        max_shots = max(min_shots, min(self._settings.max_shots, total // lo))
+
+        variables = {
+            "brief_json": ctx.brief.model_dump_json(indent=2),
+            "total_duration": total,
+            "min_shot": lo,
+            "max_shot": hi,
+            "min_shots": min_shots,
+            "max_shots": max_shots,
+            "aspect_ratio": params.aspect_ratio.value,
+            "platform": req.platform.value,
+            "generate_audio": params.generate_audio,
+            "language": req.language,
+            "style_hint": req.style_hint,
+            "assets": asset_dicts(ctx),
+        }
+        llm_request = LLMRequest(
+            stage=self.name,
+            system=self._templates.render("plan.system"),
+            user=self._templates.render("plan.user", **variables),
+            schema=TreatmentDraft,
+            temperature=0.8,
+            max_tokens=6000,
+            context={"idea": req.idea, **{k: v for k, v in variables.items() if k != "brief_json"}},
+        )
+
+        def check(draft: TreatmentDraft) -> TreatmentDraft:
+            shots = [s for scene in draft.scenes for s in scene.shots]
+            fitted = fit_durations([s.duration_seconds for s in shots], total, lo, hi)
+            for shot, seconds in zip(shots, fitted, strict=True):
+                shot.duration_seconds = seconds
+            known = {a.id for a in req.assets}
+            unknown = {i for s in shots for i in s.asset_ids} - known
+            if unknown:
+                raise ValueError(f"unknown asset ids {sorted(unknown)}; valid ids are {sorted(known)}")
+            return draft
+
+        draft = await generate_structured(
+            self._llm, llm_request, max_attempts=self._settings.llm_max_attempts, post=check
+        )
+        ctx.treatment = _to_treatment(draft)
+
+
+def _to_treatment(draft: TreatmentDraft) -> Treatment:
+    scenes: list[Scene] = []
+    shot_index = 0
+    for scene_index, scene in enumerate(draft.scenes, 1):
+        shots: list[Shot] = []
+        for shot in scene.shots:
+            shot_index += 1
+            shots.append(Shot(**shot.model_dump(), index=shot_index, scene_index=scene_index))
+        scenes.append(Scene(index=scene_index, title=scene.title, purpose=scene.purpose, shots=shots))
+    return Treatment(logline=draft.logline, style=draft.style, characters=draft.characters, scenes=scenes)

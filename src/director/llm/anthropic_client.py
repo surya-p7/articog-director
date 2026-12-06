@@ -1,0 +1,45 @@
+from __future__ import annotations
+
+from typing import Any
+
+from director.core.errors import LLMError, LLMOutputInvalid
+from director.llm.base import LLMRequest
+
+
+class AnthropicClient:
+    provider = "anthropic"
+
+    def __init__(self, *, api_key: str, model: str, timeout_s: float, max_retries: int) -> None:
+        from anthropic import AsyncAnthropic  # lazy: optional dependency
+
+        self.model = model
+        self._client = AsyncAnthropic(api_key=api_key, timeout=timeout_s, max_retries=max_retries)
+
+    async def complete_json(self, request: LLMRequest) -> dict[str, Any]:
+        import anthropic
+
+        # A forced tool call is the most reliable way to get schema-shaped JSON.
+        tool = {
+            "name": "submit_result",
+            "description": f"Submit the final structured result for stage '{request.stage}'.",
+            "input_schema": request.schema.model_json_schema(),
+        }
+        try:
+            response = await self._client.messages.create(
+                model=self.model,
+                max_tokens=request.max_tokens,
+                temperature=request.temperature,
+                system=request.system,
+                messages=[{"role": "user", "content": request.user}],
+                tools=[tool],
+                tool_choice={"type": "tool", "name": "submit_result"},
+            )
+        except anthropic.APIError as exc:
+            raise LLMError(f"Anthropic request failed: {exc}") from exc
+        for block in response.content:
+            if block.type == "tool_use":
+                return dict(block.input)
+        raise LLMOutputInvalid("Anthropic returned no structured result.")
+
+    async def aclose(self) -> None:
+        await self._client.close()

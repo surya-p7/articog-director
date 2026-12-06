@@ -1,0 +1,54 @@
+"""Domain errors. Each maps to an HTTP status and a stable machine-readable code."""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+class DomainError(Exception):
+    status_code = 400
+    code = "domain_error"
+
+    def __init__(self, message: str, *, details: Any = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.details = details
+
+
+class Unauthorized(DomainError):
+    status_code = 401
+    code = "unauthorized"
+
+
+class NotFound(DomainError):
+    status_code = 404
+    code = "not_found"
+
+
+class UnsupportedModel(DomainError):
+    status_code = 400
+    code = "unsupported_model"
+
+
+class PlanInvalid(DomainError):
+    status_code = 422
+    code = "plan_invalid"
+
+
+class LLMError(DomainError):
+    status_code = 502
+    code = "llm_error"
+
+
+class LLMOutputInvalid(LLMError):
+    code = "llm_output_invalid"
+
+
+class StageFailed(DomainError):
+    status_code = 500
+    code = "stage_failed"
+
+
+class GatewayError(DomainError):
+    status_code = 502
+    code = "gateway_error"
