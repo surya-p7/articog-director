@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
 
@@ -22,6 +23,7 @@ TOLERANCE_SECONDS = 0.25
 MAX_CLIP_BYTES = 256 * 1024 * 1024
 MAX_TOTAL_BYTES = 1024 * 1024 * 1024
 MAX_INPUT_DIMENSION = 4096
+MAX_WAV_BYTES = 64 * 1024 * 1024
 
 
 class AssemblyError(Exception):
@@ -143,15 +145,128 @@ def _append_audio(source: Path, stream: dict, duration: int, work: Path, timelin
     return True
 
 
+@dataclass(frozen=True)
+class AudioMix:
+    music: Path | None = None
+    narration: Path | None = None
+    shot_gain: float = 1.0
+    music_gain: float = 0.25
+    narration_gain: float = 1.0
+    music_fade_in: float = 0.0
+    music_fade_out: float = 0.0
+    duck_music: bool = False
+
+    def validate(self, duration: int) -> None:
+        for value in (self.shot_gain, self.music_gain, self.narration_gain):
+            if not math.isfinite(value) or not 0 <= value <= 1:
+                raise AssemblyError("Audio gains must be between zero and one.")
+        for value in (self.music_fade_in, self.music_fade_out):
+            if not math.isfinite(value) or value < 0:
+                raise AssemblyError("Invalid music fade duration.")
+        if self.music_fade_in + self.music_fade_out > duration:
+            raise AssemblyError("Music fades exceed the project duration.")
+        if not self.music and (self.music_fade_in or self.music_fade_out or self.duck_music):
+            raise AssemblyError("Music fades and ducking require a music track.")
+        if self.duck_music and (not self.narration or self.narration_gain == 0):
+            raise AssemblyError("Ducking requires an audible narration track.")
+        for path in (self.music, self.narration):
+            if path is not None and (
+                path.suffix.lower() != ".wav" or path.is_symlink() or not path.is_file()
+                or not 0 < path.stat().st_size <= MAX_WAV_BYTES
+            ):
+                raise AssemblyError("Use a regular local WAV file within the audio size limit.")
+
+
+def _pcm_input(path: Path) -> list[str]:
+    return [
+        "-protocol_whitelist", "file", "-f", "s16le", "-ar", str(AUDIO_RATE),
+        "-ac", str(AUDIO_CHANNELS), "-i", str(path),
+    ]
+
+
+def _normalize_wav(source: Path, target: Path, samples: int, deadline: float) -> None:
+    # Deliberately restrict external tracks to WAV and a local file protocol.
+    _run([
+        "ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file",
+        "-f", "wav", "-threads", "2", "-i", str(source.resolve()),
+        "-map", "0:a:0", "-vn", "-sn", "-dn",
+        "-af", (
+            f"aresample={AUDIO_RATE},aformat=sample_fmts=s16:channel_layouts=stereo,"
+            f"apad=whole_len={samples},atrim=end_sample={samples},asetpts=N/SR/TB"
+        ),
+        "-c:a", "pcm_s16le", "-f", "s16le", str(target),
+    ], deadline)
+    if target.stat().st_size != samples * AUDIO_FRAME_BYTES:
+        raise AssemblyError("External audio could not be normalized to the project duration.")
+
+
+def _mix_audio(
+    mix: AudioMix, shot_pcm: Path | None, duration: int, work: Path, deadline: float,
+) -> Path:
+    samples = duration * AUDIO_RATE
+    inputs: list[str] = []
+    filters: list[str] = []
+    labels: list[str] = []
+
+    def add(path: Path, label: str, effects: str) -> None:
+        index = len(labels)
+        inputs.extend(_pcm_input(path))
+        filters.append(f"[{index}:a]{effects}[{label}]")
+        labels.append(label)
+
+    if shot_pcm is not None:
+        add(shot_pcm, "shot", f"volume={mix.shot_gain:.9f}")
+    if mix.music is not None:
+        music = work / "music.pcm"
+        _normalize_wav(mix.music, music, samples, deadline)
+        effects = f"volume={mix.music_gain:.9f}"
+        if mix.music_fade_in:
+            effects += f",afade=t=in:st=0:d={mix.music_fade_in:.9f}"
+        if mix.music_fade_out:
+            effects += f",afade=t=out:st={duration - mix.music_fade_out:.9f}:d={mix.music_fade_out:.9f}"
+        add(music, "music", effects)
+    if mix.narration is not None:
+        voice = work / "narration.pcm"
+        _normalize_wav(mix.narration, voice, samples, deadline)
+        add(voice, "voice", f"volume={mix.narration_gain:.9f}")
+    if mix.duck_music:
+        filters.extend([
+            "[voice]asplit=2[narr][side]",
+            "[music][side]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=150[ducked]",
+        ])
+        labels = [{"music": "ducked", "voice": "narr"}.get(label, label) for label in labels]
+    if not labels:
+        raise AssemblyError("Audio mixing requires at least one track.")
+    joined = "".join(f"[{label}]" for label in labels)
+    summing = f"amix=inputs={len(labels)}:duration=first:normalize=0," if len(labels) > 1 else ""
+    filters.append(
+        joined + summing + "alimiter=limit=0.95:level=0:latency=1,"
+        + f"apad=whole_len={samples},atrim=end_sample={samples},asetpts=N/SR/TB[out]"
+    )
+    output = work / "mixed.pcm"
+    _run([
+        "ffmpeg", "-v", "error", "-nostdin", *inputs, "-filter_complex", ";".join(filters),
+        "-map", "[out]", "-c:a", "pcm_s16le", "-f", "s16le", str(output),
+    ], deadline)
+    if output.stat().st_size != samples * AUDIO_FRAME_BYTES:
+        raise AssemblyError("Mixed audio does not match the project duration.")
+    return output
+
+
 def assemble_preview(
     project: VideoProject, clips_dir: Path, output: Path, *, aspect_ratio: str = "16:9",
-    timeout_s: float = 600, preserve_audio: bool = False,
+    timeout_s: float = 600, preserve_audio: bool = False, audio_mix: AudioMix | None = None,
 ) -> dict:
     """Local operator-only hard-cut preview. Source clips must be trusted files."""
     if aspect_ratio not in PROFILES or not math.isfinite(timeout_s) or not 1 <= timeout_s <= 1800:
         raise AssemblyError("Invalid preview profile or deadline.")
     # Revalidate even when a caller constructed or mutated a Pydantic object.
     project = VideoProject.model_validate(project.model_dump(mode="json"))
+    if audio_mix is not None:
+        audio_mix.validate(project.duration_seconds)
+        if not (preserve_audio or audio_mix.music or audio_mix.narration):
+            raise AssemblyError("Audio mixing requires at least one track.")
+    include_audio = preserve_audio or audio_mix is not None
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise AssemblyError("Install FFmpeg and ffprobe before assembling a preview.")
     if not clips_dir.is_dir() or clips_dir.is_symlink():
@@ -218,31 +333,40 @@ def assemble_preview(
             "ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-f", "concat", "-safe", "1",
             "-i", str(manifest),
         ]
-        if preserve_audio:
-            if audio_timeline.stat().st_size != project.duration_seconds * AUDIO_RATE * AUDIO_FRAME_BYTES:
-                raise AssemblyError("Combined audio does not match the project timeline.")
+        if preserve_audio and audio_timeline.stat().st_size != project.duration_seconds * AUDIO_RATE * AUDIO_FRAME_BYTES:
+            raise AssemblyError("Combined audio does not match the project timeline.")
+        if audio_mix is not None:
+            audio_timeline = _mix_audio(
+                audio_mix, audio_timeline if preserve_audio else None, project.duration_seconds, work, deadline,
+            )
+        if include_audio:
             command.extend([
-                "-protocol_whitelist", "file", "-f", "s16le", "-ar", str(AUDIO_RATE),
-                "-ac", str(AUDIO_CHANNELS), "-i", str(audio_timeline),
+                *_pcm_input(audio_timeline),
                 "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
             ])
         else:
             command.extend(["-map", "0:v:0", "-an", "-c", "copy"])
         command.extend(["-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", str(final)])
         _run(command, deadline)
-        _verify(final, project.duration_seconds, size, deadline, audio=preserve_audio)
+        _verify(final, project.duration_seconds, size, deadline, audio=include_audio)
         # Same-filesystem hard link is exclusive; never replace an existing destination.
         try:
             os.link(final, destination)
         except OSError:
             raise AssemblyError("Could not publish preview without overwriting an existing file.") from None
     return {
-        "mode": "local_av_preview" if preserve_audio else "local_silent_preview",
+        "mode": "local_av_preview" if include_audio else "local_silent_preview",
         "project_id": project.id, "shots": len(project.shots),
         "duration_seconds": project.duration_seconds, "width": width, "height": height,
-        "fps": FPS, "audio": preserve_audio, "live_dispatch": False,
-        "audio_sample_rate": AUDIO_RATE if preserve_audio else None,
-        "audio_channels": AUDIO_CHANNELS if preserve_audio else None,
+        "fps": FPS, "audio": include_audio, "live_dispatch": False,
+        "audio_sample_rate": AUDIO_RATE if include_audio else None,
+        "audio_channels": AUDIO_CHANNELS if include_audio else None,
+        "mix": None if audio_mix is None else {
+            "music": audio_mix.music is not None, "narration": audio_mix.narration is not None,
+            "duck_music": audio_mix.duck_music, "shot_gain": audio_mix.shot_gain,
+            "music_gain": audio_mix.music_gain, "narration_gain": audio_mix.narration_gain,
+            "music_fade_in": audio_mix.music_fade_in, "music_fade_out": audio_mix.music_fade_out,
+        },
         "shots_with_source_audio": audio_shots,
         "shots_with_inserted_silence": len(project.shots) - audio_shots if preserve_audio else 0,
     }
@@ -256,12 +380,32 @@ def main() -> None:
     parser.add_argument("--aspect-ratio", choices=PROFILES, default="16:9")
     parser.add_argument("--timeout-s", type=float, default=600)
     parser.add_argument("--preserve-audio", action="store_true", help="Include normalized shot audio and silence")
+    parser.add_argument("--music", type=Path, help="Trusted local WAV music track")
+    parser.add_argument("--narration", type=Path, help="Trusted local WAV narration track")
+    parser.add_argument("--shot-gain", type=float)
+    parser.add_argument("--music-gain", type=float)
+    parser.add_argument("--narration-gain", type=float)
+    parser.add_argument("--music-fade-in", type=float, default=0.0)
+    parser.add_argument("--music-fade-out", type=float, default=0.0)
+    parser.add_argument("--duck-music", action="store_true")
     args = parser.parse_args()
+    mix = None
+    if (args.music is not None or args.narration is not None
+            or any(value is not None for value in (args.shot_gain, args.music_gain, args.narration_gain))
+            or args.music_fade_in or args.music_fade_out or args.duck_music):
+        mix = AudioMix(
+            music=args.music, narration=args.narration,
+            shot_gain=1.0 if args.shot_gain is None else args.shot_gain,
+            music_gain=0.25 if args.music_gain is None else args.music_gain,
+            narration_gain=1.0 if args.narration_gain is None else args.narration_gain,
+            music_fade_in=args.music_fade_in, music_fade_out=args.music_fade_out,
+            duck_music=args.duck_music,
+        )
     try:
         project = VideoProject.model_validate_json(args.project.read_bytes())
         report = assemble_preview(project, args.clips_dir, args.output,
                                   aspect_ratio=args.aspect_ratio, timeout_s=args.timeout_s,
-                                  preserve_audio=args.preserve_audio)
+                                  preserve_audio=args.preserve_audio, audio_mix=mix)
     except (AssemblyError, ValueError, OSError):
         parser.exit(1, "Preview assembly failed; check the local project, clips and output destination.\n")
     print(json.dumps(report, indent=2))

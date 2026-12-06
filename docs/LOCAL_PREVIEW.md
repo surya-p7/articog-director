@@ -64,11 +64,40 @@ not a perceptual lip-sync guarantee. AAC decoding may include a few padding
 samples. Reports distinguish audio-bearing shots and inserted-silence shots;
 an all-silent source project still has a silent AAC track when explicitly enabled.
 
-There is no loudness normalization, music/voiceover generation, ducking, mixing,
-crossfade or audio enhancement. Channel conversion and resampling may change
+Shot-audio preservation alone does not perform loudness normalization, music/voiceover generation,
+ducking, mixing, crossfade or audio enhancement. Optional local mixing is described below. Channel conversion and resampling may change
 signal levels. Choose preserve-audio only when the intended video should have
 audio; VideoProject does not record the original plan's generate_audio setting.
 The trust boundary, local-only input requirements and resource caveats above
 remain unchanged. Tests decode real synthetic MP4 audio and check sound/silence
 at shot boundaries, delayed/short audio, entirely silent sources and ambiguous
 track rejection. No live generation or production storage is involved.
+
+
+## Optional music and narration mix (PR 27)
+
+    python -m director.media.assembly --project project.json --clips-dir ./clips --output ./mixed.mp4 --preserve-audio --music ./music.wav --narration ./voice.wav --shot-gain 0.5 --music-gain 0.25 --narration-gain 1 --music-fade-in 0.5 --music-fade-out 0.5 --duck-music
+
+Music and narration are optional trusted local WAV files (regular non-symlink,
+maximum 64 MiB each). Use only rights-cleared audio. Both start at project time
+zero, are resampled to 48 kHz stereo PCM, and are trimmed or silence-padded to the
+timeline. No looping, offset editing, music search or speech synthesis. Without
+--preserve-audio, shot audio is omitted even when music/narration is present.
+All gains are linear amplitude multipliers in [0,1], not decibels; defaults are
+shot 1, music 0.25, narration 1. Music fades are measured in seconds relative
+to the full project timeline, not the shorter source track's end. Their combined
+duration may not exceed the project runtime.
+
+Optional ducking compresses the music according to the post-gain narration signal
+using a fixed threshold, ratio, attack and release. It requires both tracks and
+positive narration gain. It is not speech detection and does not duck shot audio.
+Tracks are summed without automatic gain normalization, with a lookahead limiter
+and delay compensation before the single AAC encode. The limiter is not LUFS
+normalization or a true-peak guarantee. Sample counts and final stream checks
+remain mandatory. The old silent and shot-audio-only commands remain unchanged.
+The report records mix controls without copying source paths.
+
+Tests use original synthetic tones, decode the output, check distinct frequency
+components, verify ducking and silence, and reject invalid controls and symlinks.
+The existing local-only trust boundary applies; no customer uploads, live
+generation, TTS, remote media or artifact storage is introduced.
