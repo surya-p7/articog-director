@@ -3,11 +3,12 @@ import math
 import shutil
 import subprocess
 import wave
+from time import monotonic
 
 import pytest
 
 from director.domain.projects import ProjectShot, VideoProject
-from director.media.assembly import AssemblyError, AudioMix, assemble_preview
+from director.media.assembly import AssemblyError, AudioMix, _duck_pcm, assemble_preview
 
 pytestmark = pytest.mark.skipif(
     not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg and ffprobe required",
@@ -236,3 +237,26 @@ def test_untrusted_track_path_rejected(tmp_path, project):
     link.symlink_to(real)
     with pytest.raises(AssemblyError, match="regular local WAV"):
         assemble_preview(project, tmp_path, tmp_path / "out.mp4", audio_mix=AudioMix(music=link))
+
+
+def test_pcm_ducking_recovers_after_silence(tmp_path):
+    music, voice, out = (tmp_path / name for name in ("music.pcm", "voice.pcm", "out.pcm"))
+    # Three seconds: silence, audible narration, silence. Use constant amplitude
+    # to test the envelope directly, independently of FFmpeg and AAC.
+    music.write_bytes(b"\x10\x27" * 96000 * 3)
+    voice.write_bytes(bytes(192000) + b"\x10\x27" * 96000 + bytes(192000))
+    _duck_pcm(music, voice, out, 1.0, monotonic() + 15)
+    assert out.stat().st_size == music.stat().st_size
+    samples = array.array("h")
+    samples.frombytes(out.read_bytes())
+    assert rms(samples, 0.2, 0.8) == 10000
+    assert rms(samples, 1.2, 1.8) < 3000
+    assert rms(samples, 2.7, 2.9) > 9800
+
+
+def test_pcm_ducking_rejects_inconsistent_tracks(tmp_path):
+    music, voice, out = (tmp_path / name for name in ("music.pcm", "voice.pcm", "out.pcm"))
+    music.write_bytes(bytes(192000))
+    voice.write_bytes(bytes(4))
+    with pytest.raises(AssemblyError, match="inconsistent sample counts"):
+        _duck_pcm(music, voice, out, 1.0, monotonic() + 15)

@@ -7,7 +7,9 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+from array import array
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
@@ -200,6 +202,48 @@ def _normalize_wav(source: Path, target: Path, samples: int, deadline: float) ->
         raise AssemblyError("External audio could not be normalized to the project duration.")
 
 
+def _duck_pcm(music: Path, narration: Path, output: Path, narration_gain: float, deadline: float) -> None:
+    """Apply a bounded RMS-driven gain envelope to exact-length stereo PCM.
+
+    Work in 20 ms blocks, interpolate per frame and recover toward unity during
+    silence. This avoids depending on a filter graph's sidechain EOF behavior.
+    """
+    block_frames = AUDIO_RATE // 50
+    block_bytes = block_frames * AUDIO_FRAME_BYTES
+    attack = 1 - math.exp(-0.020 / 0.020)
+    release = 1 - math.exp(-0.020 / 0.150)
+    gain = 1.0
+    with music.open("rb") as bed, narration.open("rb") as voice, output.open("xb") as target:
+        while True:
+            if monotonic() >= deadline:
+                raise AssemblyError("Preview assembly deadline exceeded.")
+            raw_music, raw_voice = bed.read(block_bytes), voice.read(block_bytes)
+            if len(raw_music) != len(raw_voice) or len(raw_music) % AUDIO_FRAME_BYTES:
+                raise AssemblyError("Audio tracks have inconsistent sample counts.")
+            if not raw_music:
+                break
+            music_samples, voice_samples = array("h"), array("h")
+            music_samples.frombytes(raw_music)
+            voice_samples.frombytes(raw_voice)
+            if sys.byteorder != "little":
+                music_samples.byteswap()
+                voice_samples.byteswap()
+            rms = math.sqrt(sum(v * v for v in voice_samples) / len(voice_samples)) * narration_gain / 32768
+            desired = 1.0 if rms <= 0.02 else (0.02 / rms) ** (1 - 1 / 8)
+            next_gain = gain + (desired - gain) * (attack if desired < gain else release)
+            frames = len(music_samples) // AUDIO_CHANNELS
+            delta = (next_gain - gain) / frames
+            for frame in range(frames):
+                scale = gain + (frame + 1) * delta
+                i = frame * AUDIO_CHANNELS
+                music_samples[i] = round(music_samples[i] * scale)
+                music_samples[i + 1] = round(music_samples[i + 1] * scale)
+            gain = next_gain
+            if sys.byteorder != "little":
+                music_samples.byteswap()
+            target.write(music_samples.tobytes())
+
+
 def _mix_audio(
     mix: AudioMix, shot_pcm: Path | None, duration: int, work: Path, deadline: float,
 ) -> Path:
@@ -214,11 +258,18 @@ def _mix_audio(
         filters.append(f"[{index}:a]{effects}[{label}]")
         labels.append(label)
 
+    voice = work / "narration.pcm"
+    if mix.narration is not None:
+        _normalize_wav(mix.narration, voice, samples, deadline)
     if shot_pcm is not None:
         add(shot_pcm, "shot", f"volume={mix.shot_gain:.9f}")
     if mix.music is not None:
         music = work / "music.pcm"
         _normalize_wav(mix.music, music, samples, deadline)
+        if mix.duck_music:
+            ducked = work / "ducked.pcm"
+            _duck_pcm(music, voice, ducked, mix.narration_gain, deadline)
+            music = ducked
         effects = f"volume={mix.music_gain:.9f}"
         if mix.music_fade_in:
             effects += f",afade=t=in:st=0:d={mix.music_fade_in:.9f}"
@@ -226,15 +277,7 @@ def _mix_audio(
             effects += f",afade=t=out:st={duration - mix.music_fade_out:.9f}:d={mix.music_fade_out:.9f}"
         add(music, "music", effects)
     if mix.narration is not None:
-        voice = work / "narration.pcm"
-        _normalize_wav(mix.narration, voice, samples, deadline)
         add(voice, "voice", f"volume={mix.narration_gain:.9f}")
-    if mix.duck_music:
-        filters.extend([
-            "[voice]asplit=2[narr][side]",
-            "[music][side]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=150[ducked]",
-        ])
-        labels = [{"music": "ducked", "voice": "narr"}.get(label, label) for label in labels]
     if not labels:
         raise AssemblyError("Audio mixing requires at least one track.")
     joined = "".join(f"[{label}]" for label in labels)
