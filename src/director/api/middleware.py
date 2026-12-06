@@ -10,6 +10,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from director.core.logging import request_id_var
+from director.core.metrics import METHODS, ROUTES, bounded, current_metrics
 
 logger = logging.getLogger("director.access")
 _SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -22,6 +23,12 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         inbound = request.headers.get("x-request-id", "")
         request_id = inbound if _SAFE_ID.match(inbound) else uuid4().hex
         token = request_id_var.set(request_id)
+        metrics = getattr(request.app.state, 'metrics', None)
+        if request.url.path == '/metrics':
+            metrics = None
+        metrics_token = current_metrics.set(metrics)
+        if metrics is not None:
+            metrics.http_active.inc()
         start = perf_counter()
         status = 500
         try:
@@ -30,14 +37,20 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             response.headers["X-Request-ID"] = request_id
             return response
         finally:
+            elapsed = perf_counter() - start
+            route = bounded(getattr(request.scope.get('route'), 'path', ''), ROUTES)
+            if metrics is not None:
+                metrics.observe_http(request.method, route, status, elapsed)
+                metrics.http_active.dec()
+            current_metrics.reset(metrics_token)
             logger.info(
                 "request",
                 extra={
                     "fields": {
-                        "method": request.method,
-                        "path": request.url.path,
+                        "method": bounded(request.method, METHODS),
+                        "route": route,
                         "status": status,
-                        "ms": round((perf_counter() - start) * 1000, 1),
+                        "ms": round(elapsed * 1000, 1),
                     }
                 },
             )

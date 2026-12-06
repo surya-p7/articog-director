@@ -6,14 +6,17 @@ Providers only return a raw JSON object. Validation, repair and domain checks li
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from time import perf_counter
 from typing import Any, Protocol, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
 from director.core.errors import LLMOutputInvalid, LLMOutputRetryable
+from director.core.metrics import PROVIDERS, STAGES, bounded, current_metrics
 from director.llm.budget import CallBudget
 
 logger = logging.getLogger(__name__)
@@ -101,26 +104,53 @@ async def generate_structured(
             )
         if budget is not None:
             budget.reserve(current.stage, current.max_tokens)
+        metrics = current_metrics.get()
+        provider = bounded(getattr(client, "provider", ""), PROVIDERS)
+        stage = bounded(request.stage, STAGES)
+        usage_seen = False
+        if metrics is not None:
+            metrics.requested.labels(provider).inc(current.max_tokens)
+            original_callback = current.usage_callback
+
+            def capture(usage: ProviderUsage) -> None:
+                nonlocal usage_seen
+                if not usage_seen:
+                    metrics.tokens.labels(provider, "input").inc(usage.input_tokens)
+                    metrics.tokens.labels(provider, "output").inc(usage.output_tokens)
+                    metrics.tokens.labels(provider, "cache_read_input").inc(usage.cache_read_input_tokens)
+                    metrics.tokens.labels(provider, "cache_creation_input").inc(usage.cache_creation_input_tokens)
+                    usage_seen = True
+                if original_callback is not None:
+                    original_callback(usage)
+
+            current = replace(current, usage_callback=capture)
+        started = perf_counter()
+        outcome = "error"
         try:
-            raw = await client.complete_json(current)
-        except LLMOutputRetryable:
-            last_error = "Provider returned malformed or incomplete JSON. Return a complete JSON object."
-            logger.warning(
-                "llm output rejected",
-                extra={"fields": {"stage": request.stage, "attempt": attempt}},
-            )
-            continue
-        try:
-            obj = request.schema.model_validate(raw)
-            if post is not None:
-                obj = post(obj)  # type: ignore[arg-type]
-            return obj  # type: ignore[return-value]
-        except ValueError as exc:  # pydantic.ValidationError is a ValueError
-            last_error = _summarize(exc)
-            logger.warning(
-                "llm output rejected",
-                extra={"fields": {"stage": request.stage, "attempt": attempt}},
-            )
+            try:
+                raw = await client.complete_json(current)
+            except LLMOutputRetryable:
+                outcome = "rejected"
+                last_error = "Provider returned malformed or incomplete JSON. Return a complete JSON object."
+                logger.warning("llm output rejected", extra={"fields": {"stage": stage, "attempt": attempt}})
+                continue
+            try:
+                obj = request.schema.model_validate(raw)
+                if post is not None:
+                    obj = post(obj)  # type: ignore[arg-type]
+                outcome = "success"
+                return obj  # type: ignore[return-value]
+            except ValueError as exc:
+                outcome = "rejected"
+                last_error = _summarize(exc)
+                logger.warning("llm output rejected", extra={"fields": {"stage": stage, "attempt": attempt}})
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        finally:
+            if metrics is not None:
+                metrics.llm.labels(stage, provider, outcome).observe(perf_counter() - started)
+                metrics.usage.labels(provider, "reported" if usage_seen else "missing").inc()
     raise LLMOutputInvalid(
         f"The model could not produce a valid '{request.stage}' result after {max_attempts} attempts.",
         details={"stage": request.stage, "attempts": max_attempts},
