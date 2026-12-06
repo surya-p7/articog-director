@@ -2,7 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from director.domain.enums import GenerationMode
-from director.models.prompt_profile import EvidenceStatus, Guidance, ModelPromptProfile, ModeGuidance
+from director.models.prompt_profile import EvidenceStatus, Guidance, ModeGuidance, ModelPromptProfile
 from director.models.registry import build_default_registry
 
 

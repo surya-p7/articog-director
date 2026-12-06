@@ -1,6 +1,6 @@
 """Profiles describe current Director conventions, not verified provider guarantees."""
 from director.domain.enums import GenerationMode
-from director.models.prompt_profile import EvidenceStatus, Guidance, ModelPromptProfile, ModeGuidance
+from director.models.prompt_profile import EvidenceStatus, Guidance, ModeGuidance, ModelPromptProfile
 
 
 def _baseline(text: str) -> Guidance:
