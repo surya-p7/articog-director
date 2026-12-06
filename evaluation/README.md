@@ -101,3 +101,30 @@ rules and independent adjudication. These are offline analysis tools, not a live
 dispatch mechanism or an authenticity check for manually supplied reports. Report
 hashes identify the input bytes, not a trusted attestation. No real quality results
 are claimed from the synthetic regression fixtures.
+
+
+## Preflight and small matched pilot (PR 21)
+
+Before paying for a live run, set the intended provider/model in your local environment
+and inspect the selected case IDs and required allowances without creating a provider client:
+
+    python -m director.evaluation.benchmark --preflight-only --matched-only --case-id product-02 --case-id product-03 --revision "$(git rev-parse HEAD)"
+
+The preview prints JSON to stdout; it does not require an output file or call credentials.
+It uses the configured settings, but does not verify keys, SDK availability or remote access.
+With default plan budgets the two-case pilot requires caps of 50 logical calls and 196000
+requested output tokens. These are conservative allowances, not estimated bills.
+
+After approving the limits, run the same cohort/settings (replace caps if preview differs):
+
+    python -m director.evaluation.benchmark --allow-live-llm --matched-only --case-id product-02 --case-id product-03 --max-live-calls 50 --max-live-output-tokens 196000 --revision "$(git rev-parse HEAD)" --output evaluation/results/pilot.json
+
+Repeatable case IDs preserve the supplied order. Alternatively use --matched-only --limit N
+to select the first N eligible dataset cases (filter before limiting). Eligibility checks
+positive expected outcome, asset-free input, explicit in-range duration and compatible raw
+prompt length; it is not a guarantee of a matched output, since live planning can produce
+multiple shots or fail. Explicit ineligible IDs are rejected rather than silently replaced.
+The run records its selected IDs and categories. Asset inspection must be disabled for this
+text-only benchmark because no trusted image resolver is configured. Never send placeholder
+asset URLs to a video provider. Existing live opt-in, separate output and allowance caps
+remain mandatory. A two-case pilot checks the workflow, not commercial superiority.

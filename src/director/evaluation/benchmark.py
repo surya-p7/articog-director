@@ -168,12 +168,52 @@ def generation_manifest(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
-def live_preflight(args: argparse.Namespace, settings: Settings, case_count: int) -> dict[str, int]:
-    if args.limit is None or args.limit < 1:
-        raise ValueError("Live runs require a positive explicit case limit")
+def select_cases(
+    cases: list[BenchmarkCase], registry: ModelRegistry, settings: Settings,
+    *, case_ids: list[str] | None = None, matched_only: bool = False, limit: int | None = None,
+) -> list[BenchmarkCase]:
+    if limit is not None and limit < 1:
+        raise ValueError("Case limit must be positive")
+    if case_ids and limit is not None:
+        raise ValueError("Use either explicit case IDs or a limit, not both")
+    by_id = {case.id: case for case in cases}
+    if case_ids:
+        if len(set(case_ids)) != len(case_ids) or not set(case_ids) <= by_id.keys():
+            raise ValueError("Case IDs must be unique and present in the dataset")
+        cases = [by_id[case_id] for case_id in case_ids]
+    if matched_only:
+        eligible = [
+            case for case in cases
+            if case.expected_v2 == "success"
+            and baseline_eligible(case, registry)
+            and case.request.duration_seconds <= settings.max_duration_seconds
+            and len(case.request.idea) <= registry.get(case.request.target_model).max_prompt_chars
+            and "[[asset:" not in case.request.idea
+        ]
+        if case_ids and len(eligible) != len(cases):
+            raise ValueError("Explicit cases must all satisfy matched-pilot eligibility")
+        cases = eligible
+    if limit is not None:
+        cases = cases[:limit]
+    if not cases:
+        raise ValueError("No benchmark cases match the selection")
+    return cases
+
+
+def allowance_bounds(settings: Settings, case_count: int) -> dict[str, int]:
     # One generic call plus two engine arms, each with a shared per-plan budget.
-    calls = case_count * (1 + 2 * settings.plan_max_llm_calls)
-    output = case_count * (2000 + 2 * settings.plan_max_output_tokens)
+    return {
+        "worst_case_logical_calls": case_count * (1 + 2 * settings.plan_max_llm_calls),
+        "worst_case_requested_output_tokens": case_count * (2000 + 2 * settings.plan_max_output_tokens),
+    }
+
+
+def live_preflight(args: argparse.Namespace, settings: Settings, case_count: int) -> dict[str, int]:
+    if not getattr(args, "case_id", None) and (args.limit is None or args.limit < 1):
+        raise ValueError("Live runs require a positive explicit case limit or explicit case IDs")
+    bounds = allowance_bounds(settings, case_count)
+    calls = bounds["worst_case_logical_calls"]
+    output = bounds["worst_case_requested_output_tokens"]
     call_cap = getattr(args, "max_live_calls", None)
     output_cap = getattr(args, "max_live_output_tokens", None)
     if call_cap is None or output_cap is None or calls > call_cap or output > output_cap:
@@ -181,16 +221,63 @@ def live_preflight(args: argparse.Namespace, settings: Settings, case_count: int
             f"Live run requires explicit caps covering at most {calls} logical calls "
             f"and {output} requested output tokens under current settings."
         )
-    return {"worst_case_logical_calls": calls, "worst_case_requested_output_tokens": output}
+    return bounds
+
+
+def prepare(args: argparse.Namespace) -> tuple[list[BenchmarkCase], str, Settings, ModelRegistry]:
+    cases, digest = load_cases(args.dataset)
+    planning = getattr(args, "preflight_only", False)
+    settings = Settings() if args.allow_live_llm or planning else Settings(
+        _env_file=None, env="test", llm_provider="fake", asset_inspection=False,
+        storage_backend="memory", admission_enabled=False, metrics_enabled=False,
+    )
+    if settings.asset_inspection:
+        raise ValueError("Benchmark requires asset inspection disabled; no trusted image resolver is configured")
+    registry = build_default_registry()
+    cases = select_cases(
+        cases, registry, settings, case_ids=getattr(args, "case_id", None),
+        matched_only=getattr(args, "matched_only", False), limit=args.limit,
+    )
+    # Validate all selected model identifiers before a live call can occur.
+    for case in cases:
+        registry.get(case.request.target_model)
+    return cases, digest, settings, registry
+
+
+def selection_details(cases: list[BenchmarkCase], args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        "case_ids": [case.id for case in cases],
+        "matched_only": getattr(args, "matched_only", False),
+        "categories": {name: sum(case.category == name for case in cases)
+                       for name in sorted({case.category for case in cases})},
+    }
+
+
+def preview(args: argparse.Namespace) -> dict[str, Any]:
+    """Load settings and dataset only. Never instantiate a provider client."""
+    if not getattr(args, "case_id", None) and args.limit is None:
+        raise ValueError("Preflight requires a positive explicit case limit or explicit case IDs")
+    cases, digest, settings, registry = prepare(args)
+    return {
+        "mode": "preflight_only", "dataset_sha256": digest, "revision": args.revision,
+        "provider": settings.llm_provider, "llm_model": settings.llm_model,
+        "quality_review": args.quality_review, "cases": len(cases),
+        "selection": selection_details(cases, args),
+        "baseline_eligible_cases": sum(baseline_eligible(case, registry) for case in cases),
+        "required_caps": allowance_bounds(settings, len(cases)),
+        "provider_client_created": False, "video_generation_performed": False,
+        "limitations": [
+            "Eligibility does not guarantee a matched single-clip output.",
+            "Caps count logical calls and requested output allowances, not dollars or input tokens.",
+            "Settings, credentials and provider availability are not live-verified.",
+        ],
+    }
 
 
 async def execute(args: argparse.Namespace) -> dict[str, Any]:
-    cases, digest = load_cases(args.dataset)
-    if args.limit is not None:
-        cases = cases[:args.limit]
-    if args.limit is not None and args.limit < 1:
-        raise ValueError("Case limit must be positive")
-    settings = Settings() if args.allow_live_llm else Settings(_env_file=None, env="test", llm_provider="fake")
+    if getattr(args, "preflight_only", False):
+        return preview(args)
+    cases, digest, settings, registry = prepare(args)
     if args.allow_live_llm and settings.llm_provider == "fake":
         raise ValueError("Select a real provider before using --allow-live-llm")
     preflight = live_preflight(args, settings, len(cases)) if args.allow_live_llm else None
@@ -198,7 +285,6 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
     if args.allow_live_llm:
         settings = settings.model_copy(update={"llm_max_retries": 0})
     client = build_llm(settings)
-    registry = build_default_registry()
     rows = []
     try:
         for case in cases:
@@ -214,6 +300,7 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
         "provider": client.provider, "llm_model": client.model,
         "quality_review": args.quality_review, "cases": len(cases),
         "live_preflight": preflight,
+        "selection": selection_details(cases, args),
         "settings": {"llm_max_attempts": settings.llm_max_attempts, "llm_max_retries": settings.llm_max_retries,
                      "plan_timeout_s": settings.plan_timeout_s, "plan_max_llm_calls": settings.plan_max_llm_calls,
                      "plan_max_output_tokens": settings.plan_max_output_tokens},
@@ -227,18 +314,31 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path, default=Path("evaluation/datasets/baseline.jsonl"))
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--case-id", action="append", help="Select a dataset case; repeat for multiple cases")
+    parser.add_argument("--matched-only", action="store_true", help="Select eligible positive single-clip text cases")
     parser.add_argument("--revision", required=True, help="Git revision for provenance")
     parser.add_argument("--quality-review", choices=("off", "auto", "always"), default="off")
-    parser.add_argument("--allow-live-llm", action="store_true", help="Explicitly allow billable LLM calls")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--allow-live-llm", action="store_true", help="Explicitly allow billable LLM calls")
+    mode.add_argument("--preflight-only", action="store_true", help="Preview selection and required caps without calls")
     parser.add_argument("--max-live-calls", type=int, help="Approve worst-case logical call count")
     parser.add_argument("--max-live-output-tokens", type=int, help="Approve worst-case requested output allowance")
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
-    if args.allow_live_llm and args.limit is None:
-        parser.error("Live runs require an explicit --limit to bound the number of cases")
+    if args.case_id and args.limit is not None:
+        parser.error("Use either --case-id or --limit")
+    if (args.allow_live_llm or args.preflight_only) and args.limit is None and not args.case_id:
+        parser.error("Live runs and preflight require an explicit --limit or --case-id")
+    if args.preflight_only:
+        if args.output is not None:
+            parser.error("Preflight prints JSON to stdout; omit --output")
+        print(json.dumps(preview(args), indent=2))
+        return
+    if args.output is None:
+        parser.error("--output is required for benchmark execution")
     # Reserve the destination before making billable calls; never overwrite an existing report.
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf-8") as out:
