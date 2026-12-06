@@ -4,6 +4,8 @@ from director.core.errors import UnsupportedModel
 from director.domain.enums import AspectRatio, GenerationMode
 from director.models.compilers.base import BaseVideoCompiler
 from director.models.compilers.seedance import SeedanceCompiler
+from director.models.profiles.seedance import SEEDANCE_2_0, SEEDANCE_2_5
+from director.models.prompt_profile import ModelPromptProfile
 from director.models.spec import ModelSpec
 
 
@@ -11,6 +13,7 @@ class ModelRegistry:
     def __init__(self) -> None:
         self._specs: dict[str, ModelSpec] = {}
         self._compilers: dict[str, BaseVideoCompiler] = {}
+        self._profiles: dict[tuple[str, str], ModelPromptProfile] = {}
 
     def register_compiler(self, key: str, compiler: BaseVideoCompiler) -> None:
         self._compilers[key] = compiler
@@ -27,6 +30,18 @@ class ModelRegistry:
             raise UnsupportedModel(
                 f"Unknown model '{model_id}'.", details={"available": sorted(self._specs)}
             ) from None
+
+    def register_profile(self, profile: ModelPromptProfile) -> None:
+        spec = self.get(profile.model_id)
+        if any(item.mode not in spec.endpoints for item in profile.modes):
+            raise ValueError("Prompt profile contains a mode not supported by ModelSpec")
+        key = (profile.model_id, profile.version)
+        if key in self._profiles:
+            raise ValueError("Prompt profile version already registered")
+        self._profiles[key] = profile
+
+    def profile_for(self, model_id: str, version: str) -> ModelPromptProfile:
+        return self._profiles[(model_id, version)]
 
     def compiler_for(self, spec: ModelSpec) -> BaseVideoCompiler:
         return self._compilers[spec.compiler]
@@ -86,4 +101,6 @@ def build_default_registry() -> ModelRegistry:
             compiler="seedance",
         )
     )
+    registry.register_profile(SEEDANCE_2_0)
+    registry.register_profile(SEEDANCE_2_5)
     return registry
