@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from director.core.errors import PlanInvalid
 from director.domain.enums import AssetKind, AssetRole, AssetUsage
-from director.domain.models import AssetBinding
+from director.domain.models import AssetBinding, TreatmentV2
 from director.engine.context import PipelineContext
 
 _MUST_USE = {AssetRole.PRODUCT, AssetRole.LOGO, AssetRole.CHARACTER}
@@ -22,6 +23,12 @@ class BindAssetsStage:
         assets = {a.id: a for a in ctx.request.assets}
         shots = ctx.treatment.all_shots
         used: set[str] = set()
+        strict = isinstance(ctx.treatment, TreatmentV2)
+        if strict:
+            for role in (AssetRole.FIRST_FRAME, AssetRole.LAST_FRAME):
+                frames = [a for a in assets.values() if a.role == role]
+                if len(frames) > 1 or any(a.kind != AssetKind.IMAGE for a in frames):
+                    raise PlanInvalid("Each boundary frame role requires at most one image.")
 
         first = next(
             (a for a in ctx.request.assets if a.role == AssetRole.FIRST_FRAME and a.kind == AssetKind.IMAGE),
@@ -43,7 +50,11 @@ class BindAssetsStage:
                 asset = assets.get(asset_id)
                 if asset is None or asset_id in taken:
                     continue
+                if strict and asset.role in {AssetRole.FIRST_FRAME, AssetRole.LAST_FRAME}:
+                    raise PlanInvalid("Boundary frame cannot be reused as an ordinary reference.")
                 if asset.kind != AssetKind.IMAGE:
+                    if strict:
+                        raise PlanInvalid("Selected asset is not a supported image reference.")
                     ctx.warnings.append(
                         f"Asset '{asset_id}' is {asset.kind.value}; only images are used for now."
                     )
@@ -54,4 +65,6 @@ class BindAssetsStage:
 
         for asset in ctx.request.assets:
             if asset.role in _MUST_USE and asset.id not in used and asset.kind == AssetKind.IMAGE:
+                if strict:
+                    raise PlanInvalid("Required product, logo or character image was not assigned to any shot.")
                 ctx.warnings.append(f"Asset '{asset.id}' ({asset.role.value}) was not used in any shot.")

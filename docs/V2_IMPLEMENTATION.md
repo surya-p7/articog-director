@@ -35,3 +35,18 @@ existing PromptPlan contract. Recompile preserves original planning provenance. 
 legacy compiler is still used; V2 instructions therefore keep essential visible direction
 in the existing shot description and camera fields. Direct structured segment compilation,
 asset fidelity checks, prompt budgets and stronger recompile validation are PR 4 scope.
+
+## PR 4: structured compilation and correctness
+
+V2 consumes structured creative direction and required shot constraints directly. Its prompt
+budget retains whole mandatory segments or rejects the plan; optional segments may be omitted
+with a warning. Product/character/logo image references and boundary frames are strict;
+unsupported conditioning fails instead of silently converting to text. Optional references
+can degrade with warnings. A last frame requires a first frame on the same shot; automatic
+keyframe synthesis is not implemented. The default Seedance 2.5 registry has no reference
+mode: choose a compatible model or an explicit first-frame image request. No new provider
+capabilities are asserted. Seedance payload validation checks the internal gateway contract,
+not a live provider API. Recompile rejects incompatible timeline lengths without LLM calls.
+V1 compilation retains its legacy degradation policy. Brief-level must_include requirements
+are assigned to shots by the planner; semantic completeness is not proven by deterministic
+checks. Real generation evaluation and the creative critic remain pending.
