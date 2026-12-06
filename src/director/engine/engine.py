@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from director.core.config import Settings
-from director.domain.models import IdeaRequest, PlanMeta, PromptPlan
+from director.domain.models import CreativeBriefV2, IdeaRequest, PlanMeta, PlanMetaV2, PromptPlan
 from director.engine.context import PipelineContext
 from director.engine.params import resolve_params
 from director.engine.pipeline import Pipeline
@@ -31,18 +31,26 @@ class PromptEngine:
         )
         self._compile_only = Pipeline([CompileStage(registry)])
 
-    def _meta(self, ctx: PipelineContext, recompiled_from: str | None = None) -> PlanMeta:
-        return PlanMeta(
+    def _meta(self, ctx: PipelineContext) -> PlanMeta:
+        meta = PlanMeta(
             prompt_version=self._templates.version,
             llm_provider=self._llm.provider,
             llm_model=self._llm.model,
             timings_ms=ctx.timings_ms,
-            recompiled_from=recompiled_from,
         )
+        if ctx.prompt_profile is not None and isinstance(ctx.brief, CreativeBriefV2):
+            return PlanMetaV2(
+                **meta.model_dump(),
+                planning_model_id=ctx.spec.id,
+                model_profile_version=ctx.prompt_profile.version,
+                creative_playbook=ctx.brief.content_type.value,
+            )
+        return meta
 
     async def create_plan(self, request: IdeaRequest) -> PromptPlan:
         spec = self._registry.get(request.target_model)
-        ctx = await self._full.run(PipelineContext(request=request, spec=spec))
+        profile = self._registry.profile_for(spec.id, "1.0.0") if self._templates.version == "v2" else None
+        ctx = await self._full.run(PipelineContext(request=request, spec=spec, prompt_profile=profile))
         assert ctx.params and ctx.brief and ctx.treatment
         return PromptPlan(
             request=request,
@@ -85,5 +93,7 @@ class PromptEngine:
             treatment=ctx.treatment,  # type: ignore[arg-type]
             prompts=ctx.prompts,
             warnings=warnings,
-            meta=self._meta(ctx, recompiled_from=plan.id),
+            meta=plan.meta.model_copy(
+                update={"recompiled_from": plan.id, "timings_ms": ctx.timings_ms}
+            ),
         )

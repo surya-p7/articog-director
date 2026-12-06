@@ -19,7 +19,27 @@ class FakeLLMClient:
         handler = {"understand": self._understand, "plan": self._plan}.get(request.stage)
         if handler is None:
             raise NotImplementedError(f"FakeLLMClient has no handler for stage '{request.stage}'")
-        return handler(request.context)
+        result = handler(request.context)
+        if request.context.get("prompt_version") == "v2":
+            if request.stage == "understand":
+                result["content_type"] = (
+                    "product_commercial" if any(a["role"] == "product" for a in request.context["assets"])
+                    else "general"
+                )
+            elif request.stage == "plan":
+                for scene in result["scenes"]:
+                    for shot in scene["shots"]:
+                        shot["purpose"] = "Advance the requested idea"
+                        shot["temporal_direction"] = {
+                            "opening": "Establish the subject",
+                            "progression": "Perform the primary action",
+                            "ending": "Hold a stable composition",
+                        }
+                        if not request.context["generate_audio"]:
+                            shot["audio"] = None
+                if not request.context["generate_audio"]:
+                    result["style"]["audio_direction"] = None
+        return result
 
     async def aclose(self) -> None:
         return None

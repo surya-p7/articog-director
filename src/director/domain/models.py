@@ -12,6 +12,7 @@ into the stored types by deterministic code.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any
 from uuid import uuid4
 
@@ -127,6 +128,70 @@ class TreatmentDraft(Base):
     scenes: list[SceneDraft] = Field(min_length=1)
 
 
+class ContentType(StrEnum):
+    GENERAL = "general"
+    PRODUCT_COMMERCIAL = "product_commercial"
+    UGC = "ugc"
+    CINEMATIC = "cinematic"
+    FASHION = "fashion"
+    ANIMATION = "animation"
+    DOCUMENTARY = "documentary"
+
+
+class CreativeConstraint(Base):
+    """A creative requirement; priority is not a claim of technical feasibility."""
+
+    instruction: str = Field(min_length=1, max_length=600)
+    required: bool = True
+
+
+class CreativeBriefV2(Brief):
+    content_type: ContentType = ContentType.GENERAL
+    narrative_strategy: str | None = Field(default=None, max_length=600)
+    visual_medium: str | None = Field(default=None, max_length=200)
+    identity_constraints: list[CreativeConstraint] = Field(default_factory=list, max_length=20)
+    production_risks: list[str] = Field(default_factory=list, max_length=20)
+
+
+class Composition(Base):
+    framing: str | None = Field(default=None, max_length=200)
+    angle: str | None = Field(default=None, max_length=200)
+    subject_placement: str | None = Field(default=None, max_length=200)
+
+
+class MotionDirection(Base):
+    primary_action: str = Field(min_length=1, max_length=600)
+    environment_motion: str | None = Field(default=None, max_length=400)
+
+
+class TemporalDirection(Base):
+    opening: str = Field(min_length=1, max_length=600)
+    progression: str = Field(min_length=1, max_length=600)
+    ending: str = Field(min_length=1, max_length=600)
+
+
+class ContinuityState(Base):
+    incoming_state: str | None = Field(default=None, max_length=600)
+    outgoing_state: str | None = Field(default=None, max_length=600)
+
+
+class ShotDraftV2(ShotDraft):
+    purpose: str | None = Field(default=None, max_length=300)
+    composition: Composition | None = None
+    motion: MotionDirection | None = None
+    temporal_direction: TemporalDirection | None = None
+    continuity: ContinuityState | None = None
+    constraints: list[CreativeConstraint] = Field(default_factory=list, max_length=20)
+
+
+class SceneDraftV2(SceneDraft):
+    shots: list[ShotDraftV2] = Field(min_length=1)
+
+
+class TreatmentDraftV2(TreatmentDraft):
+    scenes: list[SceneDraftV2] = Field(min_length=1)
+
+
 # ------------------------------------------------------------- stored models
 
 
@@ -159,6 +224,18 @@ class Treatment(Base):
         return [shot for scene in self.scenes for shot in scene.shots]
 
 
+class ShotV2(Shot, ShotDraftV2):
+    """Stored creative shot with legacy compiler-compatible fields."""
+
+
+class SceneV2(Scene):
+    shots: list[ShotV2]
+
+
+class TreatmentV2(Treatment):
+    scenes: list[SceneV2]
+
+
 class ResolvedParams(Base):
     target_model: str
     duration_seconds: int
@@ -186,13 +263,19 @@ class PlanMeta(Base):
     recompiled_from: str | None = None
 
 
+class PlanMetaV2(PlanMeta):
+    planning_model_id: str
+    model_profile_version: str
+    creative_playbook: str
+
+
 class PromptPlan(Base):
     id: str = Field(default_factory=lambda: f"plan_{uuid4().hex[:16]}")
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     request: IdeaRequest
     params: ResolvedParams
-    brief: Brief
-    treatment: Treatment
+    brief: Brief | CreativeBriefV2
+    treatment: Treatment | TreatmentV2
     prompts: list[CompiledPrompt]
     warnings: list[str] = Field(default_factory=list)
-    meta: PlanMeta
+    meta: PlanMeta | PlanMetaV2
