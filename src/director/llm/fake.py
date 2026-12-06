@@ -16,6 +16,8 @@ class FakeLLMClient:
     model = "fake-1"
 
     async def complete_json(self, request: LLMRequest) -> dict[str, Any]:
+        if request.stage == "critique":
+            return {"issues": []}  # offline contract fixture, not a quality judgment
         handler = {"understand": self._understand, "plan": self._plan}.get(request.stage)
         if handler is None:
             raise NotImplementedError(f"FakeLLMClient has no handler for stage '{request.stage}'")

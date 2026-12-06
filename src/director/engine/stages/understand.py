@@ -48,7 +48,7 @@ class UnderstandStage:
                      "prompt_version": self._templates.version},
         )
         ctx.brief = await generate_structured(
-            self._llm, llm_request, max_attempts=self._settings.llm_max_attempts
+            self._llm, llm_request, max_attempts=self._settings.llm_max_attempts, budget=ctx.budget
         )
         ctx.params = resolve_params(
             req,

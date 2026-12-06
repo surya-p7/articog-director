@@ -52,6 +52,16 @@ class LLMRefusal(LLMOutputInvalid):
     """Provider refusal; never retry as a schema repair."""
 
 
+class PlanDeadlineExceeded(DomainError):
+    status_code = 504
+    code = "plan_deadline_exceeded"
+
+
+class PlanBudgetExceeded(DomainError):
+    status_code = 422
+    code = "plan_budget_exceeded"
+
+
 class StageFailed(DomainError):
     status_code = 500
     code = "stage_failed"

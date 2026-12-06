@@ -45,6 +45,10 @@ class Settings(BaseSettings):
 
     # Prompt engine
     prompt_version: str = "v1"
+    quality_review: Literal["off", "auto", "always"] = "off"
+    plan_timeout_s: float = Field(default=180.0, gt=0, allow_inf_nan=False)
+    plan_max_llm_calls: int = Field(default=12, ge=2, le=30)
+    plan_max_output_tokens: int = Field(default=48000, ge=8000, le=200000)
     default_duration_seconds: int = Field(default=15, ge=2, le=120)
     max_duration_seconds: int = Field(default=120, ge=4, le=120)
     max_shots: int = Field(default=12, ge=1, le=60)

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
@@ -263,10 +263,54 @@ class PlanMeta(Base):
     recompiled_from: str | None = None
 
 
+class QualityIssue(StrictBase):
+    shot_index: int = Field(ge=1)
+    category: str = Field(min_length=1, max_length=80)
+    repair_instruction: str = Field(min_length=1, max_length=600)
+
+
+class QualityReviewDraft(StrictBase):
+    issues: list[QualityIssue] = Field(max_length=12)
+
+
+class ShotPatch(StrictBase):
+    shot_index: int = Field(ge=1)
+    description: str | None = Field(default=None, min_length=10, max_length=1500)
+    camera: str | None = Field(default=None, min_length=1, max_length=300)
+    lighting: str | None = Field(default=None, min_length=1, max_length=300)
+    composition: Composition | None = None
+    motion: MotionDirection | None = None
+    temporal_direction: TemporalDirection | None = None
+
+    @model_validator(mode="after")
+    def _nonempty_patch(self) -> ShotPatch:
+        if not self.model_dump(exclude={"shot_index"}, exclude_none=True):
+            raise ValueError("Patch must change at least one creative field")
+        return self
+
+
+class RepairDraft(StrictBase):
+    patches: list[ShotPatch] = Field(min_length=1, max_length=3)
+
+
+class QualityReport(Base):
+    status: Literal["skipped", "accepted", "repaired", "not_reassessed"]
+    repaired_shots: list[int] = Field(default_factory=list)
+    initial_issue_count: int = 0
+
+
+class LLMExecutionReport(Base):
+    logical_calls: int = 0
+    requested_output_tokens: int = 0
+    calls_by_stage: dict[str, int] = Field(default_factory=dict)
+
+
 class PlanMetaV2(PlanMeta):
     planning_model_id: str
     model_profile_version: str
     creative_playbook: str
+    quality: QualityReport | None = None
+    llm_execution: LLMExecutionReport | None = None
 
 
 class PromptPlan(Base):

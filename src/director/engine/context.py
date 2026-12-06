@@ -3,7 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from director.domain.models import Brief, CompiledPrompt, IdeaRequest, ResolvedParams, Treatment
+from director.domain.models import Brief, CompiledPrompt, IdeaRequest, QualityReport, ResolvedParams, Treatment
+from director.llm.budget import CallBudget
 from director.models.prompt_profile import ModelPromptProfile
 from director.models.spec import ModelSpec
 
@@ -15,6 +16,8 @@ class PipelineContext:
     request: IdeaRequest
     spec: ModelSpec
     params: ResolvedParams | None = None
+    budget: CallBudget | None = None
+    quality: QualityReport | None = None
     prompt_profile: ModelPromptProfile | None = None
     brief: Brief | None = None
     treatment: Treatment | None = None
