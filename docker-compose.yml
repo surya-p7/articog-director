@@ -5,7 +5,7 @@ services:
     env_file: [.env]
     restart: unless-stopped
 
-  # Infrastructure for the next phases (not used by the code yet).
+  # Optional local infrastructure. PostgreSQL requires an explicit migration.
   postgres:
     image: postgres:16
     profiles: ["infra"]
@@ -13,13 +13,13 @@ services:
       POSTGRES_USER: director
       POSTGRES_PASSWORD: director
       POSTGRES_DB: director
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     volumes: ["pgdata:/var/lib/postgresql/data"]
 
   redis:
     image: redis:7
     profiles: ["infra"]
-    ports: ["6379:6379"]
+    ports: ["127.0.0.1:6379:6379"]
 
 volumes:
   pgdata:

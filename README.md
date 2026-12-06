@@ -9,7 +9,7 @@ idea + assets ──► understand ──► plan ──► bind_assets ──�
                   (LLM→Brief)   (LLM→Treatment)  (rules)    (per-model compiler)
 ```
 
-This codebase covers **Phase A**: the stateless prompt engine, model compilers, structured-output repair loop, and HTTP API, fully testable offline. Durable Postgres storage, active gateway dispatch, async job workers, keyframes, and stitching follow in Phases B–E (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+This codebase covers **Phase A**: the stateless prompt engine, model compilers, structured-output repair loop, and HTTP API, fully testable offline. Opt-in durable Postgres plan storage is now available (see [database setup](docs/POSTGRES_STORAGE.md)); active gateway dispatch, async job workers, keyframes, and stitching follow in Phases B–E (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
 
 ---
 
@@ -51,7 +51,7 @@ Dependencies strictly point inward (`api -> services -> engine -> (models, llm, 
 * **`llm/`**: `LLMClient` protocol, provider-agnostic `generate_structured` validation/repair loop, and provider implementations (`FakeLLMClient`, `AnthropicClient`, `OpenAIClient` supporting OpenAI + OpenRouter + custom `base_url`).
 * **`prompts/`**: Versioned Jinja2 Markdown templates (`templates/v1/*.md`).
 * **`domain/`**: Pure Pydantic models and enums (`IdeaRequest`, `*Draft` LLM contracts, `PromptPlan`). Imports nothing from other layers.
-* **`repositories/`**: `PlanRepository` protocol + `InMemoryPlanRepository` (tenant-isolated in-memory store).
+* **`repositories/`**: `PlanRepository` protocol + `InMemoryPlanRepository` (tenant-isolated in-memory store) + optional PostgreSQL JSONB persistence.
 * **`integrations/`**: `GatewayClient` protocol + `HttpGatewayClient` (scaffolded for Phase B job dispatch).
 * **`container.py`**: Composition root—the only place concrete implementations are selected and wired.
 

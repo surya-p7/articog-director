@@ -21,8 +21,11 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        yield
-        await container.aclose()
+        try:
+            await container.start()
+            yield
+        finally:
+            await container.aclose()
 
     production = settings.env == "production"
     app = FastAPI(
