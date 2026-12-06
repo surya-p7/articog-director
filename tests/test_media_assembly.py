@@ -2,11 +2,12 @@ import array
 import math
 import shutil
 import subprocess
+import wave
 
 import pytest
 
 from director.domain.projects import ProjectShot, VideoProject
-from director.media.assembly import AssemblyError, assemble_preview
+from director.media.assembly import AssemblyError, AudioMix, assemble_preview
 
 pytestmark = pytest.mark.skipif(
     not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg and ffprobe required",
@@ -159,3 +160,79 @@ def test_ambiguous_audio_tracks_fail_without_publishing(tmp_path, project):
         assemble_preview(project, tmp_path, output, preserve_audio=True, timeout_s=90)
     assert not output.exists()
     assert not list(tmp_path.glob(".director-preview-*"))
+
+
+def wav_tone(path, frequency, *, duration=2, amplitude=8000, rate=24000):
+    samples = array.array("h", (
+        int(amplitude * math.sin(2 * math.pi * frequency * i / rate))
+        for i in range(int(duration * rate))
+    ))
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(samples.tobytes())
+
+
+def tone_level(samples, frequency, start, end):
+    values = samples[int(start * 96000):int(end * 96000):2]
+    real = sum(v * math.cos(2 * math.pi * frequency * i / 48000) for i, v in enumerate(values))
+    imag = sum(v * math.sin(2 * math.pi * frequency * i / 48000) for i, v in enumerate(values))
+    return 2 * math.hypot(real, imag) / len(values)
+
+
+def test_mix_wav_music_narration_and_ducking(tmp_path, project):
+    clip(tmp_path / "shot_001.mp4", "red", audio=False)
+    clip(tmp_path / "shot_002.mp4", "blue", audio=False)
+    music, voice = tmp_path / "music.wav", tmp_path / "voice.wav"
+    wav_tone(music, 220)
+    wav_tone(voice, 880, duration=1)
+    output = tmp_path / "mixed.mp4"
+    report = assemble_preview(project, tmp_path, output, timeout_s=90, audio_mix=AudioMix(
+        music=music, narration=voice, music_gain=0.5, duck_music=True,
+        music_fade_in=0.1, music_fade_out=0.1,
+    ))
+    assert report["audio"] and report["mix"]["duck_music"]
+    assert report["shots_with_source_audio"] == 0
+    samples = audio_samples(output)
+    assert tone_level(samples, 880, 0.3, 0.7) > 3000
+    assert tone_level(samples, 880, 1.4, 1.8) < 100
+    before = tone_level(samples, 220, 0.4, 0.8)
+    after = tone_level(samples, 220, 1.5, 1.8)
+    assert after > 1000 and before < after * 0.7
+    assert abs(len(samples) / 96000 - 2) < 0.05
+
+
+def test_mix_shot_audio_gain_and_short_music_padding(tmp_path, project):
+    clip(tmp_path / "shot_001.mp4", "red")
+    clip(tmp_path / "shot_002.mp4", "blue")
+    music = tmp_path / "music.wav"
+    wav_tone(music, 220, duration=0.5)
+    output = tmp_path / "mixed.mp4"
+    assemble_preview(project, tmp_path, output, preserve_audio=True, timeout_s=90, audio_mix=AudioMix(
+        music=music, shot_gain=0, music_gain=0.5,
+    ))
+    samples = audio_samples(output)
+    assert tone_level(samples, 220, 0.1, 0.4) > 1000
+    assert tone_level(samples, 440, 0.1, 0.4) < 100
+    assert rms(samples, 1.2, 1.8) < 20
+
+
+@pytest.mark.parametrize("mix, message", [
+    (AudioMix(shot_gain=1.5), "gains"),
+    (AudioMix(music_fade_in=3), "fades exceed"),
+    (AudioMix(duck_music=True), "require a music track"),
+    (AudioMix(), "at least one track"),
+])
+def test_invalid_mix_options_fail_before_media_processing(tmp_path, project, mix, message):
+    with pytest.raises(AssemblyError, match=message):
+        assemble_preview(project, tmp_path, tmp_path / "out.mp4", audio_mix=mix)
+
+
+def test_untrusted_track_path_rejected(tmp_path, project):
+    real = tmp_path / "real.wav"
+    wav_tone(real, 220)
+    link = tmp_path / "linked.wav"
+    link.symlink_to(real)
+    with pytest.raises(AssemblyError, match="regular local WAV"):
+        assemble_preview(project, tmp_path, tmp_path / "out.mp4", audio_mix=AudioMix(music=link))
