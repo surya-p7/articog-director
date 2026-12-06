@@ -21,6 +21,16 @@ T = TypeVar("T", bound=BaseModel)
 
 
 @dataclass(frozen=True)
+class ProviderUsage:
+    """Reported tokens for one returned SDK response, not a billing guarantee."""
+
+    input_tokens: int
+    output_tokens: int
+    cache_read_input_tokens: int = 0
+    cache_creation_input_tokens: int = 0
+
+
+@dataclass(frozen=True)
 class LLMRequest:
     stage: str
     system: str
@@ -31,6 +41,7 @@ class LLMRequest:
     # Structured copy of the inputs. Real providers ignore it; the fake provider and
     # observability tooling use it.
     context: dict[str, Any] = field(default_factory=dict)
+    usage_callback: Callable[[ProviderUsage], None] | None = None
 
 
 class LLMClient(Protocol):

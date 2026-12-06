@@ -74,3 +74,12 @@ raw, generic, V1 and V2 arms, technical checks, latency and call accounting. Liv
 requires explicit opt-in and a case cap. Comparable single-clip text-to-video manifests are
 exported for manual experiments only; no automated paid video dispatch. Human outcome
 validation and cost summaries are separate from prompt checks. No empirical quality claims.
+
+## PR 8: live evaluation readiness
+
+Capture usage reported by OpenAI-compatible and Anthropic responses, including invalid
+responses when the provider reports usage. Benchmark reports distinguish reported tokens
+from requested allowances and missing usage. Require explicit conservative live-run caps,
+disable SDK retries for live experiments, and reserve the output path before paid calls.
+Export randomized V1/V2 prompt-review tasks with a separate key. No paid calls performed;
+Gateway integration remains blocked on access and contract verification.

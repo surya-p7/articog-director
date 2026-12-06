@@ -5,6 +5,7 @@ from typing import Any, Literal
 
 from director.core.errors import LLMError, LLMOutputRetryable, LLMRefusal
 from director.llm.base import LLMRequest
+from director.llm.usage import report_usage
 
 
 def _parse_json_object(raw: str) -> dict[str, Any]:
@@ -95,6 +96,7 @@ class OpenAIClient:
         except openai.OpenAIError as exc:
             raise LLMError(f"{self.provider} request failed.") from exc
 
+        report_usage(request, getattr(response, "usage", None))
         if not response.choices:
             raise LLMOutputRetryable("LLM returned no choices.")
         choice = response.choices[0]
