@@ -4,6 +4,7 @@ from typing import Any
 
 from director.core.errors import LLMError, LLMOutputRetryable, LLMRefusal
 from director.llm.base import LLMRequest
+from director.llm.usage import report_usage
 
 
 class AnthropicClient:
@@ -36,6 +37,7 @@ class AnthropicClient:
             )
         except anthropic.APIError as exc:
             raise LLMError("Anthropic request failed.") from exc
+        report_usage(request, getattr(response, "usage", None), anthropic=True)
         stop_reason = getattr(response, "stop_reason", None)
         if stop_reason == "refusal":
             raise LLMRefusal("Anthropic refused request.")

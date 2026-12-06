@@ -67,6 +67,8 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         latencies = sorted(r["latency_ms"] for r in attempted)
         checks = [r["checks"] for r in success if r.get("checks")]
         expected = [r for r in attempted if r.get("expectation_met") is not None]
+        reported = [r["provider_usage"] for r in attempted if r.get("provider_usage")]
+        usage_rows = [u for u in reported if u["responses_with_usage"] > 0]
         result[arm] = {
             "cases": len(items),
             "attempted": len(attempted),
@@ -84,5 +86,11 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "p95_latency_ms": latencies[math.ceil(0.95 * len(latencies)) - 1] if latencies else None,
             "logical_calls": sum(r.get("logical_calls", 0) for r in attempted),
             "requested_output_tokens": sum(r.get("requested_output_tokens", 0) for r in attempted),
+            "provider_reported_usage": {
+                "responses_with_usage": sum(u["responses_with_usage"] for u in reported),
+                "logical_calls": sum(r.get("logical_calls", 0) for r in attempted),
+                "input_tokens": sum(u["input_tokens"] for u in usage_rows) if usage_rows else None,
+                "output_tokens": sum(u["output_tokens"] for u in usage_rows) if usage_rows else None,
+            },
         }
     return result

@@ -21,7 +21,7 @@ Latency includes failed attempts; fake latency is not live service performance.
 Configure a real provider and its SDK as documented in the main README. Use a small
 explicit case limit and separate output file:
 
-    python -m director.evaluation.benchmark --allow-live-llm --limit 5 --revision "$(git rev-parse HEAD)" --output evaluation/results/live.json
+    python -m director.evaluation.benchmark --allow-live-llm --limit 5 --max-live-calls 125 --max-live-output-tokens 490000 --revision "$(git rev-parse HEAD)" --output evaluation/results/live.json
 
 Repeat with --quality-review auto and a fresh output path for the critic ablation.
 Use a clean pinned checkout and fixed provider/model settings. The supplied revision is
@@ -47,3 +47,26 @@ Costs supplied by the experimenter should include every video attempt, including
 the summary excludes LLM prompt fees unless recorded separately. Compare only matched cohorts,
 report sample sizes and uncertainty, and do not interpret critic acceptance as video quality.
 No measured video outcomes are included in this PR.
+
+## Live-run safeguards and blinded review
+
+Live runs now require explicit worst-case logical-call and requested-output allowance caps,
+calculated conservatively from the selected case count and plan budgets. SDK retries are
+disabled for live experiments. These caps are NOT financial limits, do not bound input tokens,
+and do not guarantee invoice totals. The report separates provider-reported input/output
+tokens from requested output allowances. Missing usage remains unknown; partial usage is
+identified by response counts. Anthropic input totals include cache reads and writes; OpenAI
+prompt totals already include cached input. No cost estimate is inferred from token totals.
+
+An existing report destination is rejected before calls. An interrupted run may leave an
+empty or partial file; use a new output path for a deliberate rerun.
+
+For matched single-clip V1/V2 prompt-only review:
+
+    python -m director.evaluation.blind_review evaluation/results/live.json --review evaluation/results/review.json --key evaluation/results/review-key.json
+
+The reviewer receives only the review file, not the answer key. Original request context
+comes from the dataset after checking its SHA-256 against the report. Randomized order
+is reproducible from the seed; prompt style may still reveal the arm, so this is not
+guaranteed blinding. The export rejects fake runs and does not make calls.
+Prompt preference is not generated-video preference.
