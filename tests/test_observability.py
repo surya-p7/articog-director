@@ -4,6 +4,7 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
+from director.api.middleware import metric_route
 from director.app import create_app
 from director.core.config import Settings
 from director.core.metrics import Metrics, current_metrics
@@ -35,11 +36,17 @@ async def test_authenticated_metrics_and_bounded_labels(settings, idea, headers)
         assert (await client.post("/v1/plans", json=idea, headers=keyed)).status_code == 201
         plan_id = first.json()["id"]
         assert (await client.get(f"/v1/plans/{plan_id}", headers=headers)).status_code == 200
-        await client.get("/private-path-value")
+        assert (await client.post(f"/v1/plans/{plan_id}/recompile", json={"target_model": "seedance-2.0"}, headers=headers)).status_code == 201
+        assert (await client.get("/v1/models", headers=headers)).status_code == 200
+        assert (await client.get("/private-path-value")).status_code == 404
         response = await client.get("/metrics", headers={"Authorization": f"Bearer {TOKEN}"})
         assert response.status_code == 200
         data = response.text
-        assert 'route="/v1/plans/{plan_id}"' in data
+        assert 'director_http_requests_total{method="GET",route="/v1/plans/{plan_id}",status="2xx"} 1.0' in data
+        assert 'director_http_requests_total{method="POST",route="/v1/plans",status="2xx"} 2.0' in data
+        assert 'director_http_requests_total{method="POST",route="/v1/plans/{plan_id}/recompile",status="2xx"} 1.0' in data
+        assert 'director_http_requests_total{method="GET",route="/v1/models",status="2xx"} 1.0' in data
+        assert 'director_http_requests_total{method="GET",route="other",status="4xx"} 1.0' in data
         assert 'director_idempotency_replays_total{operation="create"} 1.0' in data
         assert 'director_llm_usage_responses_total{availability="missing",provider="fake"} 2.0' in data
         assert 'director_stage_duration_seconds_count{outcome="success",stage="plan"} 1.0' in data
@@ -92,3 +99,17 @@ async def test_usage_on_retry_and_callback_preserved():
     assert 'director_llm_requested_output_tokens_total{provider="openai"} 200.0' in data
     assert 'director_llm_call_duration_seconds_count{outcome="rejected",provider="openai",stage="plan"} 1.0' in data
     assert 'director_llm_call_duration_seconds_count{outcome="success",provider="openai",stage="plan"} 1.0' in data
+
+
+@pytest.mark.parametrize(("path", "expected"), [
+    ("/healthz", "/healthz"),
+    ("/v1/plans", "/v1/plans"),
+    ("/v1/plans/private-id", "/v1/plans/{plan_id}"),
+    ("/v1/plans/private-id/recompile", "/v1/plans/{plan_id}/recompile"),
+    ("/v1/plans/private-id/unknown", "other"),
+    ("/v1/plans/private-id/recompile/extra", "other"),
+    ("/v1/plans/", "other"),
+    ("/unregistered/private-id", "other"),
+])
+def test_metric_route_uses_only_known_templates(path, expected):
+    assert metric_route(path) == expected

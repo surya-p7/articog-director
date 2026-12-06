@@ -14,6 +14,23 @@ from director.core.metrics import METHODS, ROUTES, bounded, current_metrics
 
 logger = logging.getLogger("director.access")
 _SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+# Match only known route shapes. Included FastAPI routers may not expose a
+# route object to the outer middleware, depending on the framework version.
+# Never return the raw path or interpolate a client-supplied identifier.
+_STATIC_ROUTES = frozenset(route for route in ROUTES if "{" not in route)
+_PLAN_ROUTE = re.compile(r"/v1/plans/[^/]+")
+_RECOMPILE_ROUTE = re.compile(r"/v1/plans/[^/]+/recompile")
+
+
+def metric_route(path: str) -> str:
+    if path in _STATIC_ROUTES:
+        return path
+    if _PLAN_ROUTE.fullmatch(path):
+        return "/v1/plans/{plan_id}"
+    if _RECOMPILE_ROUTE.fullmatch(path):
+        return "/v1/plans/{plan_id}/recompile"
+    return "other"
+
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
@@ -38,7 +55,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             return response
         finally:
             elapsed = perf_counter() - start
-            route = bounded(getattr(request.scope.get('route'), 'path', ''), ROUTES)
+            route = metric_route(request.url.path)
             if metrics is not None:
                 metrics.observe_http(request.method, route, status, elapsed)
                 metrics.http_active.dec()
