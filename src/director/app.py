@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from director import __version__
+from director.api.body_guard import BodyGuardMiddleware
 from director.api.errors import register_exception_handlers
 from director.api.middleware import RequestContextMiddleware
 from director.api.routes import health, models, plans
@@ -53,6 +54,8 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
             return Response(app.state.metrics.render(), media_type='text/plain; version=0.0.4; charset=utf-8',
                             headers={'Cache-Control': 'no-store'})
 
+    app.add_middleware(BodyGuardMiddleware, max_bytes=settings.max_request_bytes,
+                       timeout_s=settings.request_body_timeout_s)
     app.add_middleware(RequestContextMiddleware)
     if settings.cors_origin_list:
         app.add_middleware(

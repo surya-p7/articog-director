@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -20,6 +21,8 @@ class Settings(BaseSettings):
     metrics_enabled: bool = False
     metrics_token: SecretStr | None = None
     cors_origins: str = ""
+    max_request_bytes: int = Field(default=131072, ge=1024, le=1048576)
+    request_body_timeout_s: float = Field(default=10, gt=0, le=60, allow_inf_nan=False)
 
     # Auth: "tenant:key,tenant2:key2". Empty is only allowed in local/test.
     api_keys: str = ""
@@ -46,7 +49,7 @@ class Settings(BaseSettings):
     )
 
     # Prompt engine
-    prompt_version: str = "v1"
+    prompt_version: Literal["v1", "v2"] = "v1"
     quality_review: Literal["off", "auto", "always"] = "off"
     asset_inspection: bool = False
     plan_timeout_s: float = Field(default=180.0, gt=0, allow_inf_nan=False)
@@ -81,6 +84,8 @@ class Settings(BaseSettings):
             tenant, sep, key = item.partition(":")
             if not sep or not tenant or not key:
                 raise ValueError("DIRECTOR_API_KEYS entries must look like tenant:key")
+            if key in mapping:
+                raise ValueError("Duplicate API key configuration")
             mapping[key] = tenant
         return mapping
 
@@ -111,6 +116,22 @@ class Settings(BaseSettings):
                 raise ValueError("DIRECTOR_API_KEYS must be set in staging/production")
             if self.llm_provider == "fake":
                 raise ValueError("DIRECTOR_LLM_PROVIDER=fake is not allowed in staging/production")
+        if self.env == "production":
+            if self.storage_backend != "postgres" or not self.admission_enabled:
+                raise ValueError("Production requires PostgreSQL and enabled admission control")
+            if any(len(key) < 32 for key in self.api_key_map):
+                raise ValueError("Production API keys must be at least 32 characters")
+            if self.metrics_token and self.metrics_token.get_secret_value() in self.api_key_map:
+                raise ValueError("Metrics token must be independent of tenant API keys")
+            for origin in self.cors_origin_list:
+                parsed = urlsplit(origin)
+                if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+                        or parsed.path or parsed.query or parsed.fragment or "*" in origin):
+                    raise ValueError("Production CORS origins must be explicit HTTPS origins")
+            if self.llm_base_url:
+                parsed = urlsplit(self.llm_base_url)
+                if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                    raise ValueError("Production custom LLM base URL must use HTTPS without userinfo")
         return self
 
 

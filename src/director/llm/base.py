@@ -16,7 +16,7 @@ from typing import Any, Protocol, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from director.core.errors import LLMOutputInvalid, LLMOutputRetryable
-from director.core.metrics import PROVIDERS, STAGES, bounded, current_metrics
+from director.core.metrics import PROVIDERS, STAGES, Metrics, bounded, current_metrics
 from director.llm.budget import CallBudget
 
 logger = logging.getLogger(__name__)
@@ -76,6 +76,26 @@ def _summarize(exc: Exception) -> str:
     return text if len(text) <= 1500 else text[:1500] + "..."
 
 
+@dataclass
+class _UsageCapture:
+    metrics: Metrics
+    provider: str
+    original: Callable[[ProviderUsage], None] | None
+    seen: bool = False
+
+    def __call__(self, usage: ProviderUsage) -> None:
+        if not self.seen:
+            for kind, value in (
+                ("input", usage.input_tokens), ("output", usage.output_tokens),
+                ("cache_read_input", usage.cache_read_input_tokens),
+                ("cache_creation_input", usage.cache_creation_input_tokens),
+            ):
+                self.metrics.tokens.labels(self.provider, kind).inc(value)
+            self.seen = True
+        if self.original is not None:
+            self.original(usage)
+
+
 async def generate_structured(
     client: LLMClient,
     request: LLMRequest,
@@ -107,22 +127,10 @@ async def generate_structured(
         metrics = current_metrics.get()
         provider = bounded(getattr(client, "provider", ""), PROVIDERS)
         stage = bounded(request.stage, STAGES)
-        usage_seen = False
+        capture = None
         if metrics is not None:
             metrics.requested.labels(provider).inc(current.max_tokens)
-            original_callback = current.usage_callback
-
-            def capture(usage: ProviderUsage) -> None:
-                nonlocal usage_seen
-                if not usage_seen:
-                    metrics.tokens.labels(provider, "input").inc(usage.input_tokens)
-                    metrics.tokens.labels(provider, "output").inc(usage.output_tokens)
-                    metrics.tokens.labels(provider, "cache_read_input").inc(usage.cache_read_input_tokens)
-                    metrics.tokens.labels(provider, "cache_creation_input").inc(usage.cache_creation_input_tokens)
-                    usage_seen = True
-                if original_callback is not None:
-                    original_callback(usage)
-
+            capture = _UsageCapture(metrics, provider, current.usage_callback)
             current = replace(current, usage_callback=capture)
         started = perf_counter()
         outcome = "error"
@@ -150,7 +158,7 @@ async def generate_structured(
         finally:
             if metrics is not None:
                 metrics.llm.labels(stage, provider, outcome).observe(perf_counter() - started)
-                metrics.usage.labels(provider, "reported" if usage_seen else "missing").inc()
+                metrics.usage.labels(provider, "reported" if capture is not None and capture.seen else "missing").inc()
     raise LLMOutputInvalid(
         f"The model could not produce a valid '{request.stage}' result after {max_attempts} attempts.",
         details={"stage": request.stage, "attempts": max_attempts},
