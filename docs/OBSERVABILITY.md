@@ -38,3 +38,8 @@ tracebacks. Request IDs are still logged, so clients must use opaque IDs, never
 secrets. SDK, ASGI server, proxy and infrastructure logs remain separate privacy
 boundaries; audit their configuration and disable sensitive request logging.
 No external telemetry service is contacted. No production load test performed.
+
+Route labels are classified from a fixed allowlist of known URL shapes rather than
+relying on a router object being available in outer middleware. Dynamic plan IDs
+are replaced by a constant template; unknown path shapes use other. Route shapes
+can include rejected requests, so use the status class to distinguish outcomes.
