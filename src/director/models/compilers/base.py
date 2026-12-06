@@ -160,7 +160,7 @@ class BaseVideoCompiler(ABC):
                 if state:
                     add(f"{label}: {state}", required=True)
         for ch in ctx.treatment.characters:
-            if ch.asset_id in bound or re.search(r"\\b" + re.escape(ch.name) + r"\\b", shot.description, re.I):
+            if ch.asset_id in bound or re.search(r"\b" + re.escape(ch.name) + r"\b", shot.description, re.I):
                 tag = f" ({tags[ch.asset_id]})" if ch.asset_id in tags else ""
                 add(f"Character {ch.name}{tag}: {ch.description}", required=True)
         if isinstance(ctx.brief, CreativeBriefV2):

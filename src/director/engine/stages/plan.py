@@ -90,7 +90,7 @@ class PlanStage:
                 if any(ch.asset_id is not None and ch.asset_id not in known for ch in draft.characters):
                     raise ValueError("Character asset ids must refer to supplied assets.")
                 for shot in shots:
-                    tokens = set(re.findall(r"\\[\\[asset:([A-Za-z0-9_-]+)\\]\\]", shot.description))
+                    tokens = set(re.findall(r"\[\[asset:([A-Za-z0-9_-]+)\]\]", shot.description))
                     if not tokens <= set(shot.asset_ids):
                         raise ValueError("Every description asset token must have a matching shot asset id.")
                     if not params.generate_audio and (shot.audio or shot.voiceover):
