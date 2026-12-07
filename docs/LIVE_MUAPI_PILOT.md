@@ -74,3 +74,57 @@ until an operator runs an approved live experiment. Articog's Gateway auth,
 billing, asset retrieval, job orchestration and Studio deployment are still
 separate integration gates. No database migration or changes to blocked
 customer generation jobs.
+
+
+## Multi-shot operator workspace (PR 33)
+
+Save the draft project corresponding to plan.json as project.json (POST /v1/projects).
+Prepare all shots with an explicit maximum number of paid submissions; no calls occur
+at initialization. A three-shot keyframe-conditioned video needs six submissions
+(three images and three videos).
+
+    python -m director.evaluation.muapi_batch init --plan plan.json --project project.json --batch-dir ./batch --mode keyframes --max-submissions 6
+
+For text-to-video use --mode text and a cap covering the shot count. The batch checks
+every video payload before creating jobs. Status lists each exact job digest and
+directory, without revealing provider output URLs:
+
+    python -m director.evaluation.muapi_batch status --batch-dir ./batch
+
+Review each private job.json and use the existing muapi_pilot submit command for
+each prepared directory, with its printed job_sha256 as --approve-job-sha256.
+No new automatic POST or retry path is introduced. The cap covers the expected
+batch jobs only, not dollars, other directories or concurrent external requests.
+
+    python -m director.evaluation.muapi_batch poll --batch-dir ./batch
+
+This reads each submitted job once (GET only); it skips completed and unknown
+submissions. Reconcile unknown submissions in the provider console. After all
+images complete, inspect their content before preparing conditioned video jobs:
+
+    python -m director.evaluation.muapi_batch prepare-videos --batch-dir ./batch
+
+Approve each video separately and poll again. Once every video is complete:
+
+    python -m director.evaluation.muapi_batch collect --batch-dir ./batch
+
+The private downloads.json contains ordered provider URLs and exact expected
+clip filenames/durations. Review and manually download authorized outputs into
+batch/clips/ using those names. Do not expose signed URLs or use untrusted media.
+There is deliberately no automatic URL fetch because no trusted artifact delivery
+contract or CDN allowlist is available. After verifying the downloaded files
+correspond to the listed results:
+
+    python -m director.evaluation.muapi_batch assemble --batch-dir ./batch --attest-downloaded-clips
+
+Produces final.mp4 and assembly-report.json with local clip checksums, video
+normalization and optional source audio preservation (default on, --silent
+disables it). Use the existing local media CLI for external music/narration.
+The attestation is not provider proof or an asset ownership check. A partially
+initialized workspace or failed exclusive journal write requires operator review;
+never remove a claim to retry an uncertain submission. Output files are never
+overwritten. Keep private workspace files intact. No live calls were made in
+development; mock tests cover preparation, staged polling, caps and journal checks.
+PR 33 also fixes the PR 32 Ruff B023 test failure. Gateway/Studio integration,
+production job states, billing, verified artifact retrieval and actual live
+acceptance remain outstanding.

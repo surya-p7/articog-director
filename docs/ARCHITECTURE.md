@@ -63,3 +63,5 @@ PR 28 replaces filter-graph sidechain ducking with a bounded PCM gain envelope a
 PR 29 adds [operator-attested local clip inventory and reuse comparison](CLIP_PROVENANCE.md). Actual authorized artifact reuse remains pending.
 
 PR 30 adds a [reproducible synthetic video workflow demo](OFFLINE_VIDEO_DEMO.md) and fixes the PR 29 async test-fixture lint error. Production dispatch is still blocked.
+
+PR 32 adds an opt-in public MuAPI evaluation adapter, not the private Gateway. PR 33 adds [multi-shot pilot workspaces](LIVE_MUAPI_PILOT.md) with per-job approvals, resumable polling and operator-attested local assembly. Customer dispatch remains blocked.
