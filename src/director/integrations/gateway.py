@@ -110,3 +110,33 @@ class HttpGatewayClient:
     async def aclose(self) -> None:
         if self._owns_client:
             await self._client.aclose()
+
+
+class MuapiPilotClient(HttpGatewayClient):
+    """Explicit operator-owned MuAPI account; NOT Articog's private Gateway.
+
+    Fixed public origin, documented x-api-key auth, no automatic paid retry.
+    This adapter is not injected into the customer API or generation worker.
+    """
+
+    def __init__(self, *, api_key: str, timeout_s: float = 30.0,
+                 transport: httpx.AsyncBaseTransport | None = None) -> None:
+        if not api_key.strip() or "\r" in api_key or "\n" in api_key:
+            raise ValueError("A valid MuAPI key is required")
+        client = httpx.AsyncClient(
+            base_url="https://api.muapi.ai", headers={"x-api-key": api_key},
+            timeout=timeout_s, follow_redirects=False, trust_env=False, transport=transport,
+        )
+        super().__init__(base_url="https://api.muapi.ai", api_key=api_key, timeout_s=timeout_s, client=client)
+        self._owns_client = True
+
+    async def submit_pilot(self, endpoint: str, payload: dict[str, Any]) -> str:
+        if endpoint not in ("nano-banana", "seedance-2.5-text-to-video", "seedance-2.5-image-to-video"):
+            raise GatewayError("Unsupported MuAPI pilot endpoint.")
+        data = await self._request(
+            "POST", f"/api/v1/{endpoint}", json=payload, headers={"Accept-Encoding": "identity"},
+        )
+        try:
+            return _safe_segment(data.get("request_id"))
+        except GatewayError:
+            raise GatewayOutcomeUnknown("MuAPI submission did not return a usable identifier.") from None
