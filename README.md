@@ -9,7 +9,7 @@ idea + assets ──► understand ──► plan ──► bind_assets ──�
                   (LLM→Brief)   (LLM→Treatment)  (rules)    (per-model compiler)
 ```
 
-Director implements the prompt engine, V2 creative planning, durable plan/project storage, keyframe briefs, targeted revisions and offline media tools. Actual provider dispatch and production media orchestration remain disabled. See [architecture](docs/ARCHITECTURE.md), [Studio reference client](docs/STUDIO_INTEGRATION.md), [offline video demo](docs/OFFLINE_VIDEO_DEMO.md), [Gateway contract audit](docs/PROVIDER_CONTRACT_AUDIT.md) and [production release gates](docs/PRODUCTION_READINESS.md).
+Director implements the prompt engine, V2 creative planning, durable plan/project storage, keyframe briefs, targeted revisions and offline media tools. Customer provider dispatch and production media orchestration remain disabled. An explicit operator-only [live MuAPI evaluation pilot](docs/LIVE_MUAPI_PILOT.md) prepares and submits individual image/video experiments with an operator's own account. See [architecture](docs/ARCHITECTURE.md), [Studio reference client](docs/STUDIO_INTEGRATION.md), [offline video demo](docs/OFFLINE_VIDEO_DEMO.md), [Gateway contract audit](docs/PROVIDER_CONTRACT_AUDIT.md) and [production release gates](docs/PRODUCTION_READINESS.md).
 
 ---
 
