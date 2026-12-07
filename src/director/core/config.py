@@ -74,6 +74,10 @@ class Settings(BaseSettings):
     gateway_base_url: str | None = None
     gateway_api_key: SecretStr | None = None
 
+    # Operator-only evaluation CLI, never used for customer dispatch.
+    muapi_api_key: SecretStr | None = None
+    artifact_allowed_hosts: str = ""
+
     @property
     def api_key_map(self) -> dict[str, str]:
         """Maps API key -> tenant id."""

@@ -18,6 +18,9 @@ dependencies = [
   "prometheus-client>=0.20,<1",
 ]
 
+[project.scripts]
+articog-evaluate = "director.evaluation.live_workflow:main"
+
 [project.optional-dependencies]
 anthropic = ["anthropic>=0.40"]
 openai = ["openai>=1.50"]

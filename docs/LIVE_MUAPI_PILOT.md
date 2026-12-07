@@ -170,3 +170,7 @@ No DNS pinning, provider-signed artifact hash, customer asset authorization,
 or decoder sandbox is provided. Do not expose these functions to browser input
 or a shared worker. The tests use mock HTTP responses and synthetic MP4s.
 Actual CDN compatibility and real provider generation remain unverified.
+
+## Unified evaluation entry point (PR 35)
+
+Use the [standalone evaluation quickstart](EVALUATION_QUICKSTART.md) for the consolidated articog-evaluate CLI. The lower-level pilot, batch and download commands remain available for diagnosis.
