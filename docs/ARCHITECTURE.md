@@ -67,3 +67,5 @@ PR 30 adds a [reproducible synthetic video workflow demo](OFFLINE_VIDEO_DEMO.md)
 PR 32 adds an opt-in public MuAPI evaluation adapter, not the private Gateway. PR 33 adds [multi-shot pilot workspaces](LIVE_MUAPI_PILOT.md) with per-job approvals, resumable polling and operator-attested local assembly. Customer dispatch remains blocked.
 
 PR 34 adds optional operator-allowlisted HTTPS artifact downloads, local receipts and checked export for the MuAPI pilot. No private Gateway, customer API or production worker is enabled.
+
+PR 35 consolidates the standalone operator evaluation path into [articog-evaluate](EVALUATION_QUICKSTART.md), from an idea through explicitly approved generation and checked final export. No production dispatch is enabled.

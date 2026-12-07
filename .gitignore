@@ -11,3 +11,5 @@ dist/
 *.egg-info/
 
 /evaluation/results/
+
+/articog-evaluation-runs/
