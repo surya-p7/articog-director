@@ -99,7 +99,7 @@ def test_result_must_contain_single_https_output(plan, tmp_path):
            approved_digest=job.fingerprint())
     for outputs in ([], ["http://example.invalid/x"], ["https://example.invalid/x", "https://example.invalid/y"]):
         with pytest.raises(PlanInvalid):
-            poll(root, client(lambda req: httpx.Response(200, json={"status": "completed", "outputs": outputs})))
+            poll(root, client(lambda req, outputs=outputs: httpx.Response(200, json={"status": "completed", "outputs": outputs})))
         assert not (root / "result.json").exists()
     assert poll(root, client(lambda req: httpx.Response(200, json={"status": "processing"})))["status"] == "pending_or_unrecognized"
     assert not (root / "result.json").exists()
