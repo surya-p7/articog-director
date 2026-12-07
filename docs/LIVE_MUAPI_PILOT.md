@@ -128,3 +128,45 @@ development; mock tests cover preparation, staged polling, caps and journal chec
 PR 33 also fixes the PR 32 Ruff B023 test failure. Gateway/Studio integration,
 production job states, billing, verified artifact retrieval and actual live
 acceptance remain outstanding.
+
+
+## Bounded artifact retrieval (PR 34)
+
+After collect, an operator can use the optional downloader instead of manually
+saving clips. First inspect the private downloads.json and confirm the exact
+provider-owned HTTPS delivery hosts independently against the provider account
+or documentation. Set DIRECTOR_ARTIFACT_ALLOWED_HOSTS to those comma-separated
+exact DNS names (no wildcard, URL, IP literal, or nonstandard port). There is
+no built-in guessed CDN list. If the host cannot be verified, use manual
+download instead.
+
+    python -m director.evaluation.muapi_download download --batch-dir ./batch
+    python -m director.evaluation.muapi_download verify --batch-dir ./batch
+
+The downloader checks all URLs against the allowlist before GET, disables
+redirects and environment proxies, sends no API credentials, clears cookies,
+accepts only identity-encoded MP4/octet-stream responses, streams to private
+temporary files with 256 MiB per clip / 1 GiB total limits, and checks video
+stream duration and dimensions before exclusive publication. HTTP inactivity
+timeout is 15 seconds and the batch checks a 600-second elapsed-time allowance
+between reads (DNS or an individual blocking read may outlast it). No automatic
+paid calls. Per-shot receipts bind the manifest, request ID, URL digest, file
+digest and size. A repeat download verifies existing receipts and skips matching
+files; changed files or an interrupted clip/receipt publication fail closed.
+Do not delete paid-job claims. Existing manually downloaded clips have no receipt
+and must use the original manual assembly path.
+
+Inspect every clip for content and visual continuity before exporting:
+
+    python -m director.evaluation.muapi_download export --batch-dir ./batch --attest-reviewed-clips
+
+Use --silent to omit shot audio. Export rechecks download receipts then calls
+the existing local assembly path. The assembly report records the local clip
+inventory and explicitly does not assert authenticated provider origin. This
+is an operator-only utility, not a hardened arbitrary-URL service: the trusted
+operator must choose actual provider domains, control DNS and network egress,
+use isolated patched media tooling, and keep the workspace private and stable.
+No DNS pinning, provider-signed artifact hash, customer asset authorization,
+or decoder sandbox is provided. Do not expose these functions to browser input
+or a shared worker. The tests use mock HTTP responses and synthetic MP4s.
+Actual CDN compatibility and real provider generation remain unverified.

@@ -1,4 +1,7 @@
 import asyncio
+import json
+import shutil
+import subprocess
 
 import httpx
 import pytest
@@ -8,7 +11,8 @@ from director.core.config import Settings
 from director.core.errors import GatewayOutcomeUnknown, PlanInvalid
 from director.domain.models import IdeaRequest
 from director.evaluation.muapi_batch import collect, initialize, poll_submitted, prepare_videos, status
-from director.evaluation.muapi_pilot import _job, submit
+from director.evaluation.muapi_download import download_batch, export_batch, verify_downloads
+from director.evaluation.muapi_pilot import _job, _write, submit
 from director.integrations.gateway import MuapiPilotClient
 
 
@@ -126,3 +130,88 @@ def test_batch_rejects_tampered_job(source, tmp_path):
     path.write_text(job.model_dump_json())
     with pytest.raises(PlanInvalid, match="does not match"):
         status(root)
+
+
+def completed_batch(source, root):
+    plan, project = source
+    transport = Transport()
+    initialize(root, plan, project, mode="text", max_submissions=3)
+    approve(root, transport)
+    poll_submitted(root, api_key="test", client_factory=transport.client)
+    # Synthetic HTTPS host, no real DNS or HTTP.
+    for row in status(root)["rows"]:
+        path = root / row["directory"] / "result.json"
+        result = json.loads(path.read_text())
+        result["url"] = "https://cdn.example.com/" + row["request_id"]
+        path.write_text(json.dumps(result))
+    _write(root / "downloads.json", collect(root))
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg required")
+def test_download_resume_and_export(source, tmp_path):
+    root = tmp_path / "batch"
+    completed_batch(source, root)
+    fixture = tmp_path / "clip.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+        "color=red:s=160x120:r=24:d=6", "-c:v", "libx264", "-threads", "2",
+        "-pix_fmt", "yuv420p", str(fixture),
+    ], check=True, timeout=30)
+    data = fixture.read_bytes()
+    calls = []
+
+    def get(request):
+        assert request.method == "GET" and request.url.host == "cdn.example.com"
+        assert "authorization" not in request.headers and "x-api-key" not in request.headers
+        assert "cookie" not in request.headers
+        calls.append(request.url.path)
+        return httpx.Response(200, content=data, headers={"content-type": "video/mp4", "set-cookie": "x=y"})
+
+    options = {"allowed_hosts": ["cdn.example.com"], "transport": httpx.MockTransport(get)}
+    assert download_batch(root, **options)["new_downloads"] == 3
+    assert download_batch(root, **options)["new_downloads"] == 0
+    assert calls == ["/job1", "/job2", "/job3"]
+    assert verify_downloads(root)["clips"] == 3
+    with pytest.raises(PlanInvalid, match="attest"):
+        export_batch(root, reviewed=False)
+    report = export_batch(root, reviewed=True, preserve_audio=False)
+    assert report["download_receipts_verified"] == 3
+    assert report["duration_seconds"] == 18 and (root / "final.mp4").is_file()
+    path = root / "clips" / "shot_001.mp4"
+    path.write_bytes(data + b"changed")
+    with pytest.raises(PlanInvalid, match="receipt"):
+        verify_downloads(root)
+
+
+def test_download_rejects_unapproved_hosts_and_redirects(source, tmp_path):
+    root = tmp_path / "batch"
+    completed_batch(source, root)
+    calls = []
+
+    def redirect(request):
+        calls.append(request.url.host)
+        return httpx.Response(302, headers={"location": "https://untrusted.example.com/video.mp4"})
+
+    transport = httpx.MockTransport(redirect)
+    with pytest.raises(PlanInvalid, match="host policy"):
+        download_batch(root, allowed_hosts=["other.example.com"], transport=transport)
+    assert not calls
+    with pytest.raises(PlanInvalid, match="HTTP status"):
+        download_batch(root, allowed_hosts=["cdn.example.com"], transport=transport)
+    assert calls == ["cdn.example.com"]
+    assert not list((root / "clips").iterdir())
+
+
+@pytest.mark.parametrize("headers, message", [
+    ({"content-type": "text/html"}, "not an MP4"),
+    ({"content-type": "video/mp4", "content-length": "999999999"}, "content length"),
+    ({"content-type": "video/mp4", "content-encoding": "gzip"}, "Compressed"),
+])
+def test_download_rejects_invalid_response(source, tmp_path, headers, message):
+    root = tmp_path / "batch"
+    completed_batch(source, root)
+    with pytest.raises(PlanInvalid, match=message):
+        download_batch(root, allowed_hosts=["cdn.example.com"], transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, headers=headers, stream=httpx.ByteStream(b"bad")),
+        ))
+    assert not list((root / "clips").iterdir())
